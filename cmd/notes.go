@@ -502,6 +502,8 @@ var notesExportCmd = &cobra.Command{
                      archive form either way.
   --format pdf       a .pdf, with embedded PDF attachments combined into it.
                      Any attachment that could not be combined is reported.
+                     A note with --print-footer on gets its title and
+                     "Page X of Y" at the bottom of each of its own pages.
   --format html      one self-contained .html page that opens with no network:
                      the stylesheet and every attachment are inlined.
   --format enex      an Evernote .enex holding the note and its attachments.
@@ -721,9 +723,6 @@ func displayNote(data []byte) {
 	}
 }
 
-// printFooterHelp is the --print-footer help text shared by create and update.
-const printFooterHelp = "Add the note title and page numbers to the bottom of each printed page"
-
 // lockMark renders the encryption indicator for note lists.
 func lockMark(encrypted bool) string {
 	if encrypted {
@@ -732,6 +731,10 @@ func lockMark(encrypted bool) string {
 	return dim("·")
 }
 
+// printFooterHelp is the --print-footer help text shared by create and update.
+const printFooterHelp = "Add the note title and page numbers to the bottom of each printed page"
+
+// init wires the note commands' flags and registers them under `harbor notes`.
 func init() {
 	addPagingFlags(notesListCmd)
 	notesListCmd.Flags().String("notebook", "", "Filter to one notebook id")

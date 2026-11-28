@@ -1009,8 +1009,14 @@ func TestDisplayNotePrintFooter(t *testing.T) {
 	out := captureStdout(t, func() {
 		displayNote([]byte(`{"note":{"id":"n1","title":"T","content":"hi","print_footer":true},"usn":3}`))
 	})
-	if !strings.Contains(out, "Print footer") || !strings.Contains(out, "on") {
-		t.Errorf("print footer row missing:\n%s", out)
+	found := false
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "Print footer") && strings.Contains(line, " on ") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no \"Print footer │ on\" row:\n%s", out)
 	}
 	for _, data := range []string{
 		`{"id":"n1","title":"T","content":"hi","print_footer":false}`,
@@ -1032,5 +1038,45 @@ func TestNotesPrintFooterHelp(t *testing.T) {
 	}
 	if notesListCmd.Flags().Lookup("print-footer") == nil {
 		t.Error("notes list has no --print-footer")
+	}
+}
+
+// TestNotesUpdatePrintFooterWithOtherFlags covers --print-footer riding along
+// with a body replacement and with a metadata change: the setting stays in the
+// note's own PATCH, and metadata still goes to its own route.
+func TestNotesUpdatePrintFooterWithOtherFlags(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/notes/n1":       {Status: 200, Body: `{"id":"n1","title":"T","content":"<p>old</p>","is_encrypted":false}`},
+		"GET /api/v1/notes/n1/tasks": {Status: 200, Body: `{"data":[],"paging":{"limit":500,"offset":0,"total":0,"has_more":false}}`},
+		"PATCH /api/v1/notes/n1":     {Status: 200, Body: `{"note":{"id":"n1","title":"T","print_footer":false},"usn":5}`},
+	})
+	if _, err := runCLI(t, m, "notes", "update", "n1", "--content", "new body", "--print-footer=false"); err != nil {
+		t.Fatalf("notes update --content --print-footer=false: %v", err)
+	}
+	body := m.bodyOf(t, "PATCH /api/v1/notes/n1")
+	if got, ok := body["print_footer"]; !ok || got != false {
+		t.Errorf("with --content: print_footer = %#v (set %v)", got, ok)
+	}
+	if body["content"] != "new body" {
+		t.Errorf("with --content: content = %#v", body["content"])
+	}
+
+	m = newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/notes/n1":            {Status: 200, Body: `{"id":"n1","title":"Old","is_encrypted":false}`},
+		"PATCH /api/v1/notes/n1":          {Status: 200, Body: `{"note":{"id":"n1","title":"New","print_footer":true},"usn":5}`},
+		"PATCH /api/v1/notes/n1/metadata": {Status: 200, Body: `{"metadata":{"gallery":true}}`},
+	})
+	if _, err := runCLI(t, m, "notes", "update", "n1", "--title", "New", "--print-footer", "--meta", "gallery=true"); err != nil {
+		t.Fatalf("notes update --title --print-footer --meta: %v", err)
+	}
+	body = m.bodyOf(t, "PATCH /api/v1/notes/n1")
+	if body["print_footer"] != true || body["title"] != "New" {
+		t.Errorf("with --title/--meta: body = %#v", body)
+	}
+	if _, ok := body["metadata"]; ok {
+		t.Error("the note's own PATCH carried metadata")
+	}
+	if got := m.rawBodyOf(t, "PATCH /api/v1/notes/n1/metadata"); got != `{"gallery":true}` {
+		t.Errorf("metadata body = %s", got)
 	}
 }
