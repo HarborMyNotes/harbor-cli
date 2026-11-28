@@ -161,10 +161,10 @@ Run `harbor <command> --help` for full flags and examples on any command.
 ### Notes
 | Command | Description |
 |---|---|
-| `harbor notes list` | List notes (`--notebook`, `--tag`, `--meta` to omit bodies, `--meta-eq`/`--meta-has` to filter by metadata, paging). |
+| `harbor notes list` | List notes (`--notebook`, `--tag`, `--meta` to omit bodies, `--meta-eq`/`--meta-has` to filter by metadata, `--print-footer` for notes with the Print footer on, paging). |
 | `harbor notes get <id>` | Show a note (`--format markdown\|html`). |
-| `harbor notes create` | Create a note (`--content`/`--file`/`--stdin`, `--format`, `--meta`). |
-| `harbor notes update <id>` | Update fields and/or body; `--meta`, `--unset-meta`, `--meta-json`, `--clear-meta` change metadata. |
+| `harbor notes create` | Create a note (`--content`/`--file`/`--stdin`, `--format`, `--meta`, `--print-footer`). |
+| `harbor notes update <id>` | Update fields and/or body; `--meta`, `--unset-meta`, `--meta-json`, `--clear-meta` change metadata; `--print-footer` / `--print-footer=false` turn the Print footer on or off. |
 | `harbor notes meta <id>` | Read or change a note's metadata (`--set`, `--unset`, `--replace`, `--clear`). |
 | `harbor notes append <id>` | Append a fragment to the body. |
 | `harbor notes delete <id>` | Trash (or `--permanent` to expunge). |

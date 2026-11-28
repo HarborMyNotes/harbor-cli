@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/HarborMyNotes/harbor-cli/client"
@@ -36,7 +37,8 @@ var notesListCmd = &cobra.Command{
 	Example: `  harbor notes list
   harbor notes list --notebook 5b1f... --order -created_at
   harbor notes list --meta --json | jq '.data[] | {id, title}'
-  harbor notes list --meta-eq gallery=true --meta-has crm_id`,
+  harbor notes list --meta-eq gallery=true --meta-has crm_id
+  harbor notes list --print-footer`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, creds, err := loadClientFromConfig()
 		if err != nil {
@@ -57,6 +59,9 @@ var notesListCmd = &cobra.Command{
 		}
 		if boolFlag(cmd, "meta") {
 			params["fields"] = "meta"
+		}
+		if cmd.Flags().Changed("print-footer") {
+			params["print_footer"] = strconv.FormatBool(boolFlag(cmd, "print-footer"))
 		}
 		q, err := metaFilterQuery(cmd, params)
 		if err != nil {
@@ -135,7 +140,8 @@ encrypted note.`,
   echo "# Notes" | harbor notes create --title Standup --stdin
   harbor notes create --title Recipe --file recipe.md --notebook 5b1f...
   harbor notes create --title Draft --content "wip" --plaintext   # unencrypted, on purpose
-  harbor notes create --title Lead --content "..." --meta crm_id=4411 --meta hot=true`,
+  harbor notes create --title Lead --content "..." --meta crm_id=4411 --meta hot=true
+  harbor notes create --title Handout --file handout.md --print-footer`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		meta, err := readMetaChange(cmd, createMetaFlags)
 		if err != nil {
@@ -157,6 +163,7 @@ encrypted note.`,
 		}
 		addStringIfChanged(cmd, body, "source-url", "source_url")
 		addStringIfChanged(cmd, body, "author", "author")
+		addBoolIfChanged(cmd, body, "print-footer", "print_footer")
 		if hasContent {
 			body["content"] = content
 			body["content_format"] = format
@@ -240,13 +247,17 @@ than its current contents is sealed silently, since there is nothing to destroy.
 Pass --yes to skip the question; in --json or non-interactive use it is required
 to get past it, but only on the moves that would actually destroy something.
 
+--print-footer on its own is a setting, not an edit: the note's updated time
+stays the same and no history version is made.
+
 ` + metadataHelp + ` Metadata is stored in plain text, even on an
 encrypted note, and changing it needs no passphrase.`,
 	Example: `  harbor notes update 9c2e... --title "Plan (final)"
   harbor notes update 9c2e... --file updated.md
   harbor notes update 9c2e... --content "# Rewritten" --keep-tasks
   harbor notes update 9c2e... --notebook 5b1f...   # sealed if 5b1f encrypts by default
-  harbor notes update 9c2e... --meta gallery=true --unset-meta draft`,
+  harbor notes update 9c2e... --meta gallery=true --unset-meta draft
+  harbor notes update 9c2e... --print-footer         # --print-footer=false turns it off`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		meta, err := readMetaChange(cmd, recordMetaFlags)
 		if err != nil {
@@ -265,6 +276,8 @@ encrypted note, and changing it needs no passphrase.`,
 		addStringIfChanged(cmd, body, "notebook", "notebook_id")
 		addStringIfChanged(cmd, body, "source-url", "source_url")
 		addStringIfChanged(cmd, body, "author", "author")
+		// Sent as false too, not left out: an absent key means "leave it alone".
+		addBoolIfChanged(cmd, body, "print-footer", "print_footer")
 		if hasContent {
 			body["content"] = content
 			body["content_format"] = format
@@ -489,6 +502,8 @@ var notesExportCmd = &cobra.Command{
                      archive form either way.
   --format pdf       a .pdf, with embedded PDF attachments combined into it.
                      Any attachment that could not be combined is reported.
+                     A note with --print-footer on gets its title and
+                     "Page X of Y" at the bottom of each of its own pages.
   --format html      one self-contained .html page that opens with no network:
                      the stylesheet and every attachment are inlined.
   --format enex      an Evernote .enex holding the note and its attachments.
@@ -679,6 +694,9 @@ func displayNote(data []byte) {
 	if u := str(n, "source_url"); u != "" {
 		pairs = append(pairs, [2]string{"Source", u})
 	}
+	if boolean(n, "print_footer") {
+		pairs = append(pairs, [2]string{"Print footer", "on"})
+	}
 	if meta, ok := metadataPair(data); ok {
 		pairs = append(pairs, meta)
 	}
@@ -713,6 +731,10 @@ func lockMark(encrypted bool) string {
 	return dim("·")
 }
 
+// printFooterHelp is the --print-footer help text shared by create and update.
+const printFooterHelp = "Add the note title and page numbers to the bottom of each printed page"
+
+// init wires the note commands' flags and registers them under `harbor notes`.
 func init() {
 	addPagingFlags(notesListCmd)
 	notesListCmd.Flags().String("notebook", "", "Filter to one notebook id")
@@ -720,6 +742,7 @@ func init() {
 	notesListCmd.Flags().String("updated-since", "", "Only notes updated at or after this epoch-ms")
 	notesListCmd.Flags().Bool("deleted", false, "Include trashed notes")
 	notesListCmd.Flags().Bool("meta", false, "Omit note content for lighter listings")
+	notesListCmd.Flags().Bool("print-footer", false, "Only notes with the Print footer on (--print-footer=false: only notes with it off)")
 	addMetaFilterFlags(notesListCmd)
 
 	notesGetCmd.Flags().String("format", "markdown", "Content format to return: markdown or html")
@@ -729,6 +752,7 @@ func init() {
 	notesCreateCmd.Flags().String("notebook", "", "Notebook id (defaults to your default notebook)")
 	notesCreateCmd.Flags().String("source-url", "", "Source URL attribute")
 	notesCreateCmd.Flags().String("author", "", "Author attribute")
+	notesCreateCmd.Flags().Bool("print-footer", false, printFooterHelp)
 	notesCreateCmd.Flags().Bool("encrypt", false, "Encrypt this note end-to-end (requires HARBOR_PASSPHRASE)")
 	notesCreateCmd.Flags().Bool("plaintext", false, "Create an unencrypted note in a default_encrypt notebook (otherwise refused without HARBOR_PASSPHRASE)")
 	addContentFlags(notesCreateCmd)
@@ -738,6 +762,7 @@ func init() {
 	notesUpdateCmd.Flags().String("notebook", "", "Move to this notebook id")
 	notesUpdateCmd.Flags().String("source-url", "", "Source URL attribute")
 	notesUpdateCmd.Flags().String("author", "", "Author attribute")
+	notesUpdateCmd.Flags().Bool("print-footer", false, printFooterHelp+" (--print-footer=false turns it off)")
 	notesUpdateCmd.Flags().Bool("yes", false, "Skip the confirmation a sealed move asks when it would destroy the note's version history")
 	addContentFlags(notesUpdateCmd)
 	addTaskLossFlags(notesUpdateCmd)
