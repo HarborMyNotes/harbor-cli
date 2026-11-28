@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/HarborMyNotes/harbor-cli/client"
+	"github.com/spf13/cobra"
 )
 
 func TestExtractNote(t *testing.T) {
@@ -905,5 +906,131 @@ func TestDisplayNoteShowsMetadata(t *testing.T) {
 	out = captureStdout(t, func() { displayNote([]byte(`{"id":"n1","title":"T","content":"hi","metadata":{}}`)) })
 	if strings.Contains(out, "Metadata") {
 		t.Errorf("empty metadata shown:\n%s", out)
+	}
+}
+
+// TestNotesUpdatePrintFooter covers --print-footer on update: on and off are
+// each sent as a value in a PATCH of their own, with no read first, and an
+// update without the flag leaves the key out so the server keeps the setting.
+func TestNotesUpdatePrintFooter(t *testing.T) {
+	for _, tc := range []struct {
+		flag, want string
+	}{
+		{"--print-footer", `{"print_footer":true}`},
+		{"--print-footer=true", `{"print_footer":true}`},
+		{"--print-footer=false", `{"print_footer":false}`},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PATCH /api/v1/notes/n1": {Status: 200, Body: `{"note":{"id":"n1","title":"T","print_footer":true},"usn":5}`},
+			})
+			if _, err := runCLI(t, m, "notes", "update", "n1", tc.flag); err != nil {
+				t.Fatalf("notes update: %v", err)
+			}
+			if calls := strings.Join(m.calls(), ", "); calls != "PATCH /api/v1/notes/n1" {
+				t.Errorf("calls = %s", calls)
+			}
+			if got := m.rawBodyOf(t, "PATCH /api/v1/notes/n1"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+		})
+	}
+
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/notes/n1":   {Status: 200, Body: `{"id":"n1","title":"Old","is_encrypted":false}`},
+		"PATCH /api/v1/notes/n1": {Status: 200, Body: `{"note":{"id":"n1","title":"New"},"usn":5}`},
+	})
+	if _, err := runCLI(t, m, "notes", "update", "n1", "--title", "New"); err != nil {
+		t.Fatalf("notes update --title: %v", err)
+	}
+	if _, ok := m.bodyOf(t, "PATCH /api/v1/notes/n1")["print_footer"]; ok {
+		t.Error("an update without --print-footer sent print_footer")
+	}
+}
+
+// TestNotesCreatePrintFooter covers --print-footer on create, and that a
+// create without it leaves the key out.
+func TestNotesCreatePrintFooter(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		want  any
+		isSet bool
+	}{
+		{"on", []string{"--print-footer"}, true, true},
+		{"absent", nil, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/notebooks": {Status: 200, Body: notebooksForCreate},
+				"POST /api/v1/notes":    {Status: 201, Body: `{"note":{"id":"n1","title":"Handout"},"usn":2}`},
+			})
+			args := append([]string{"notes", "create", "--title", "Handout", "--content", "x"}, tc.args...)
+			if _, err := runCLI(t, m, args...); err != nil {
+				t.Fatalf("notes create: %v", err)
+			}
+			got, ok := m.bodyOf(t, "POST /api/v1/notes")["print_footer"]
+			if ok != tc.isSet || got != tc.want {
+				t.Errorf("print_footer = %#v (set %v), want %#v (set %v)", got, ok, tc.want, tc.isSet)
+			}
+		})
+	}
+}
+
+// TestNotesListPrintFooter covers the list filter: on, off, and not asked.
+func TestNotesListPrintFooter(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"on", []string{"--print-footer"}, "true"},
+		{"off", []string{"--print-footer=false"}, "false"},
+		{"absent", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/notes": {Status: 200, Body: `{"data":[],"paging":{"total":0}}`},
+			})
+			if _, err := runCLI(t, m, append([]string{"notes", "list"}, tc.args...)...); err != nil {
+				t.Fatalf("notes list: %v", err)
+			}
+			q := m.queryOf(t, "GET /api/v1/notes")
+			if got := q.Get("print_footer"); got != tc.want || q.Has("print_footer") != (tc.want != "") {
+				t.Errorf("print_footer = %q (present %v), want %q", got, q.Has("print_footer"), tc.want)
+			}
+		})
+	}
+}
+
+// TestDisplayNotePrintFooter covers the detail view's Print footer row, which
+// shows only when the setting is on.
+func TestDisplayNotePrintFooter(t *testing.T) {
+	out := captureStdout(t, func() {
+		displayNote([]byte(`{"note":{"id":"n1","title":"T","content":"hi","print_footer":true},"usn":3}`))
+	})
+	if !strings.Contains(out, "Print footer") || !strings.Contains(out, "on") {
+		t.Errorf("print footer row missing:\n%s", out)
+	}
+	for _, data := range []string{
+		`{"id":"n1","title":"T","content":"hi","print_footer":false}`,
+		`{"id":"n1","title":"T","content":"hi"}`,
+	} {
+		if out := captureStdout(t, func() { displayNote([]byte(data)) }); strings.Contains(out, "Print footer") {
+			t.Errorf("print footer row shown for %s:\n%s", data, out)
+		}
+	}
+}
+
+// TestNotesPrintFooterHelp pins the flag's help text on create and update.
+func TestNotesPrintFooterHelp(t *testing.T) {
+	const want = "Add the note title and page numbers to the bottom of each printed page"
+	for _, c := range []*cobra.Command{notesCreateCmd, notesUpdateCmd} {
+		if f := c.Flags().Lookup("print-footer"); f == nil || !strings.HasPrefix(f.Usage, want) {
+			t.Errorf("%s --print-footer usage = %v", c.Name(), f)
+		}
+	}
+	if notesListCmd.Flags().Lookup("print-footer") == nil {
+		t.Error("notes list has no --print-footer")
 	}
 }

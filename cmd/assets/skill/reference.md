@@ -96,9 +96,9 @@ Bodies are Markdown (default) or HTML (`--format`), supplied via `--content`,
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `harbor notes list` | List notes | `--notebook`, `--tag`, `--updated-since`, `--deleted`, `--meta`, `--meta-eq`, `--meta-has`, paging |
+| `harbor notes list` | List notes | `--notebook`, `--tag`, `--updated-since`, `--deleted`, `--meta`, `--meta-eq`, `--meta-has`, `--print-footer`, paging |
 | `harbor notes get <id>` | One note | `--format markdown\|html`, `--deleted` |
-| `harbor notes create` | Create (returns `{note,usn}`) | `--title`, `--notebook`, `--content/--file/--stdin`, `--format`, `--source-url`, `--author`, `--meta`, `--meta-json` |
+| `harbor notes create` | Create (returns `{note,usn}`) | `--title`, `--notebook`, `--content/--file/--stdin`, `--format`, `--source-url`, `--author`, `--print-footer`, `--meta`, `--meta-json` |
 | `harbor notes update <id>` | Partial update (**body is replaced** if sent) | same as create + `--notebook` (move), `--unset-meta`, `--clear-meta` |
 | `harbor notes meta <id>` | Read or change its metadata | `--set`, `--unset`, `--replace`, `--clear` |
 | `harbor notes append <id>` | Append to the END | `--content/--file/--stdin`, `--format` |
@@ -115,6 +115,12 @@ Bodies are Markdown (default) or HTML (`--format`), supplied via `--content`,
 On `notes list`, `--meta` is a switch that omits bodies for lighter list
 payloads; it is not the metadata filter (that is `--meta-eq`). List sort fields:
 `updated_at`, `created_at`, `title`, `usn`.
+
+`--print-footer` turns on a note's Print footer (its title and `Page X of Y` at
+the bottom of every printed page and Download PDF page); `--print-footer=false`
+turns it off. On its own it is a setting, not an edit: `updated_at` stays put
+and no history version is made. On `notes list` it filters to notes with it on
+(`=false`: off). `notes get` shows a `Print footer: on` row when it is on.
 
 ---
 
