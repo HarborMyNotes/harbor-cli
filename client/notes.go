@@ -118,8 +118,15 @@ func (c *Client) ExportNoteMarkdown(id string, zip bool) (*http.Response, error)
 // caller needs: the file name (Content-Disposition) and how many attachments
 // could not be combined (X-Skipped-Attachments). An encrypted note is refused
 // with encrypted_not_exportable.
-func (c *Client) ExportNotePDF(id string) (*http.Response, error) {
-	return c.doGetRaw("/notes/"+id+"/export.pdf", nil)
+//
+// paperSize ("letter", "a4", …) picks the page size for this PDF only. An empty
+// one is left off, so the server uses the account's paper size setting.
+func (c *Client) ExportNotePDF(id, paperSize string) (*http.Response, error) {
+	var params map[string]string
+	if paperSize != "" {
+		params = map[string]string{"paper_size": paperSize}
+	}
+	return c.doGetRaw("/notes/"+id+"/export.pdf", params)
 }
 
 // ExportNoteHTML streams one note as a single self-contained HTML page: the

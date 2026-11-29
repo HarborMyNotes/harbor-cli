@@ -305,10 +305,20 @@ func TestDisplayExportJobStates(t *testing.T) {
 			deny: []string{"Left out"},
 		},
 		{
-			name: "a ZIP export has no page-break row",
+			name: "a ZIP export has no page-break or paper-size row",
 			body: `{"data":{"id":"e1","format":"enex","status":"completed","skipped_encrypted":1,"download_url":"https://s3/x"}}`,
 			want: []string{"1 encrypted note"},
-			deny: []string{"Page break", "1 encrypted notes"},
+			deny: []string{"Page break", "Paper size", "1 encrypted notes"},
+		},
+		{
+			name: "a PDF started with a paper size shows it",
+			body: `{"data":{"id":"e1","format":"pdf","status":"running","notebook_id":"nb1","page_break":"new_page","paper_size":"a4"}}`,
+			want: []string{"Paper size", "A4"},
+		},
+		{
+			name: "a PDF with no paper size of its own says it uses the setting",
+			body: `{"data":{"id":"e1","format":"pdf","status":"queued","notebook_id":"nb1","page_break":"new_page","paper_size":""}}`,
+			want: []string{"Paper size", "your saved paper size"},
 		},
 	}
 
@@ -731,6 +741,94 @@ func TestAccountExportPDFWarnsWhenHandedAnotherPageBreak(t *testing.T) {
 	}
 }
 
+// TestAccountExportPDFSendsPaperSize pins --paper-size into the body as
+// paper_size, and proves that without the flag the field is left out, so the
+// job uses the saved setting when it runs.
+func TestAccountExportPDFSendsPaperSize(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+		sent bool
+	}{
+		{nil, "", false},
+		{[]string{"--paper-size", "a4"}, "a4", true},
+		{[]string{"--paper-size", "Letter"}, "letter", true},
+	} {
+		m := newAPIMock(t, map[string]mockReply{
+			"POST /api/v1/account/export": {Status: 202, Body: `{"data":{"export_job_id":"e1","status":"queued","format":"pdf","notebook_id":"nb1"}}`},
+		})
+		args := append([]string{"account", "export", "--format", "pdf", "--notebook", "nb1"}, tc.args...)
+		if _, err := runCLI(t, m, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		body := m.bodyOf(t, "POST /api/v1/account/export")
+		got, sent := body["paper_size"]
+		if sent != tc.sent || (sent && got != tc.want) {
+			t.Errorf("%v: body = %v, want paper_size %q (sent %v)", args, body, tc.want, tc.sent)
+		}
+	}
+}
+
+// TestAccountExportPDFWarnsWhenHandedAnotherPaperSize notes on stderr when the
+// server hands back a running PDF of the same notebook built on another paper
+// size, where "" on either side is the saved setting, and stays quiet when they
+// match or the job reports no paper size.
+func TestAccountExportPDFWarnsWhenHandedAnotherPaperSize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		got  string
+		warn string
+	}{
+		{"another size", []string{"--paper-size", "a4"}, `,"paper_size":"letter"`, "--paper-size letter, not a4"},
+		{"the setting, not the size asked for", []string{"--paper-size", "a4"}, `,"paper_size":""`, "your saved paper size, not --paper-size a4"},
+		{"a size, not the setting asked for", nil, `,"paper_size":"a3"`, "--paper-size a3, not your saved paper size"},
+		{"the same size", []string{"--paper-size", "a4"}, `,"paper_size":"a4"`, ""},
+		{"both the setting", nil, `,"paper_size":""`, ""},
+		{"not reported", []string{"--paper-size", "a4"}, ``, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"POST /api/v1/account/export": {Status: 202, Body: `{"data":{"export_job_id":"e1","status":"running","format":"pdf","notebook_id":"nb1","page_break":"new_page"` + tc.got + `}}`},
+			})
+			stderr := captureStderr(t, func() {
+				args := append([]string{"account", "export", "--format", "pdf", "--notebook", "nb1"}, tc.args...)
+				if _, err := runCLI(t, m, args...); err != nil {
+					t.Fatalf("account export: %v", err)
+				}
+			})
+			if tc.warn == "" {
+				if strings.Contains(stderr, "already running") {
+					t.Errorf("warned when nothing differs: %q", stderr)
+				}
+				return
+			}
+			if !strings.Contains(stderr, tc.warn) {
+				t.Errorf("stderr = %q, want %q", stderr, tc.warn)
+			}
+		})
+	}
+}
+
+// TestAccountExportPDFWarnsOnceForBothDifferences puts a differing page break and
+// paper size in one notice rather than two.
+func TestAccountExportPDFWarnsOnceForBothDifferences(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"POST /api/v1/account/export": {Status: 202, Body: `{"data":{"export_job_id":"e1","status":"running","format":"pdf","notebook_id":"nb1","page_break":"new_page","paper_size":"letter"}}`},
+	})
+	stderr := captureStderr(t, func() {
+		if _, err := runCLI(t, m, "account", "export", "--format", "pdf", "--notebook", "nb1", "--page-break", "continuous", "--paper-size", "a4"); err != nil {
+			t.Fatalf("account export: %v", err)
+		}
+	})
+	if !strings.Contains(stderr, "it uses --page-break new_page, not continuous; and --paper-size letter, not a4.") {
+		t.Errorf("stderr = %q, want both differences in one sentence", stderr)
+	}
+	if n := strings.Count(stderr, "already running"); n != 1 {
+		t.Errorf("notice printed %d times, want once: %q", n, stderr)
+	}
+}
+
 // TestAccountExportPDFRefusalsSendNothing proves the PDF checks are local: no
 // notebook, a bad page break, and a page break on a ZIP format all fail before
 // any request is made.
@@ -744,6 +842,10 @@ func TestAccountExportPDFRefusalsSendNothing(t *testing.T) {
 		{[]string{"--format", "pdf", "--notebook", "nb1", "--page-break", "new-page"}, "--page-break must be one of new_page|continuous"},
 		{[]string{"--format", "html", "--notebook", "nb1", "--page-break", "continuous"}, "--page-break only applies to --format pdf"},
 		{[]string{"--page-break", "new_page"}, "--page-break only applies to --format pdf"},
+		{[]string{"--format", "pdf", "--notebook", "nb1", "--paper-size", "a6"}, "--paper-size must be one of letter|legal|a3|a4|a5|b5"},
+		{[]string{"--format", "pdf", "--paper-size", "a4"}, "--format pdf needs --notebook"},
+		{[]string{"--format", "markdown", "--notebook", "nb1", "--paper-size", "a4"}, "--paper-size only applies to --format pdf"},
+		{[]string{"--paper-size", "a4"}, "--paper-size only applies to --format pdf"},
 	} {
 		m := newAPIMock(t, map[string]mockReply{})
 		_, err := runCLI(t, m, append([]string{"account", "export"}, tc.args...)...)
@@ -756,8 +858,8 @@ func TestAccountExportPDFRefusalsSendNothing(t *testing.T) {
 	}
 }
 
-// TestAccountExportZipFormatsSendNoPageBreak keeps page_break off the wire for
-// every format but pdf, where the server has no use for it.
+// TestAccountExportZipFormatsSendNoPageBreak keeps page_break and paper_size off
+// the wire for every format but pdf, where the server has no use for them.
 func TestAccountExportZipFormatsSendNoPageBreak(t *testing.T) {
 	m := newAPIMock(t, map[string]mockReply{
 		"POST /api/v1/account/export": {Status: 202, Body: `{"data":{"export_job_id":"e1","status":"queued","format":"markdown"}}`},
@@ -765,8 +867,12 @@ func TestAccountExportZipFormatsSendNoPageBreak(t *testing.T) {
 	if _, err := runCLI(t, m, "account", "export", "--format", "markdown", "--notebook", "nb1"); err != nil {
 		t.Fatalf("account export: %v", err)
 	}
-	if body := m.bodyOf(t, "POST /api/v1/account/export"); body["page_break"] != nil {
+	body := m.bodyOf(t, "POST /api/v1/account/export")
+	if _, ok := body["page_break"]; ok {
 		t.Errorf("page_break sent with a ZIP format: %v", body)
+	}
+	if _, ok := body["paper_size"]; ok {
+		t.Errorf("paper_size sent with a ZIP format: %v", body)
 	}
 }
 

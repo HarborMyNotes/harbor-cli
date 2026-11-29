@@ -530,8 +530,11 @@ Account preferences (NOT synced; last-write-wins). `set` is a partial update.
 items in the note editor; they stay in the note, and `notes get` and exports
 still return them), `--checked-color default\|grey` (the color of a ticked
 checklist box in your own notes: `default` is Harbor's accent color; print,
-exports and shared pages always use the default). Turn a switch off with `=false`
-(e.g. `--editor-show-list-guides=false`).
+exports and shared pages always use the default), `--paper-size
+auto\|letter\|legal\|a3\|a4\|a5\|b5` (the page size of every PDF Harbor makes;
+`auto`, the default, is Letter or A4 from the account's timezone — `settings get`
+shows it as `Automatic (A4)`; printing is not affected). Turn a switch off with
+`=false` (e.g. `--editor-show-list-guides=false`).
 
 ---
 
@@ -576,7 +579,7 @@ output; `reset` is the revocation path.
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `harbor account export` | Start an export job | `--format enex\|html\|markdown\|pdf`, `--notebook <id>` (`pdf` needs it), `--page-break new_page\|continuous` (`pdf` only), `--wait`, `--download <path>` |
+| `harbor account export` | Start an export job | `--format enex\|html\|markdown\|pdf`, `--notebook <id>` (`pdf` needs it), `--page-break new_page\|continuous` (`pdf` only), `--paper-size letter\|legal\|a3\|a4\|a5\|b5` (`pdf` only), `--wait`, `--download <path>` |
 | `harbor account exports` | Show the current export per format | |
 | `harbor account export-status <id>` | Poll / download the finished file | `--download <path>`, `--wait` |
 | `harbor account export-delete <id>` | Delete an export, freeing its slot | `--yes` |
@@ -621,9 +624,17 @@ has an outline (bookmarks) of note titles, and attached PDFs come at the end.
 `continuous` runs each note on after the one before it. `--download` saves the
 `.pdf` as it is (named after the notebook), not a ZIP.
 
+**Paper size.** Every PDF command (`account export --format pdf`, `export pdf`,
+`notes export --format pdf`) takes `--paper-size letter|legal|a3|a4|a5|b5` for
+that one PDF. Leave it off and the server uses the saved setting (`harbor
+settings set --paper-size`), which starts as Automatic: Letter or A4 from the
+account's timezone. `auto` is a `settings set` value only; a PDF command refuses
+it. A notebook PDF without `--paper-size` reads the setting when the job runs.
+
 ```bash
 harbor account export --format pdf --notebook "$NB_ID" --download .
 harbor account export --format pdf --notebook "$NB_ID" --page-break continuous --wait
+harbor account export --format pdf --notebook "$NB_ID" --paper-size a4 --download .
 ```
 
 **One note to a file** is `harbor notes export <id>`, a different command from
@@ -633,6 +644,7 @@ offers the same four formats as the apps' note menu.
 ```bash
 harbor notes export "$NOTE_ID"                    # Markdown, server's filename, here
 harbor notes export "$NOTE_ID" --format pdf       # e.g. Welcome-to-Harbor.pdf
+harbor notes export "$NOTE_ID" --format pdf --paper-size a4
 harbor notes export "$NOTE_ID" --format html      # one self-contained page
 harbor notes export "$NOTE_ID" --format enex      # Evernote, with attachments
 harbor notes export "$NOTE_ID" --output note.md   # a name of your own
@@ -673,7 +685,7 @@ into the note — use `notes get --format markdown` for that.
 | `harbor import status <job-id>` | Poll an import job | |
 | `harbor import abort <job-id>` | Cancel an import still awaiting its bytes | |
 | `harbor export enex` | Export notes to `.enex` | `--notebook` *or* `--notes id1,id2`, `--include-resources`, `--output` (`-`=stdout) |
-| `harbor export pdf` | Several notes as **one PDF** (up to 50) | `--notes id1,id2` (required, printed in this order), `--page-break new_page\|continuous` (default `new_page`), `--output`/`-o` (a file, a directory, or `-`=stdout; default: the server's name, here) |
+| `harbor export pdf` | Several notes as **one PDF** (up to 50) | `--notes id1,id2` (required, printed in this order), `--page-break new_page\|continuous` (default `new_page`), `--paper-size letter\|legal\|a3\|a4\|a5\|b5` (default: the saved setting), `--output`/`-o` (a file, a directory, or `-`=stdout; default: the server's name, here) |
 
 A completion email is sent only when you are not waiting for the result:
 `--no-wait` asks for one, the default waiting mode does not, and
@@ -705,6 +717,7 @@ already building as many of these as it allows at once; run it again shortly.
 ```bash
 harbor export pdf --notes "$A,$B,$C"                          # Notes (3).pdf, here
 harbor export pdf --notes "$A,$B" --page-break continuous -o trip.pdf
+harbor export pdf --notes "$A,$B" --paper-size a4
 ```
 
 ---

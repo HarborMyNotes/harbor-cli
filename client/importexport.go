@@ -212,11 +212,15 @@ const exportPDFWait = 150 * time.Second
 // of encrypted notes and attached PDFs that were left out (X-Skipped-Encrypted,
 // X-Skipped-Attachments) ride in headers, which the caller reads first.
 // pageBreak is "new_page" or "continuous"; an empty one is omitted so the
-// server's default applies.
-func (c *Client) ExportPDF(noteIDs []string, pageBreak string) (*http.Response, error) {
+// server's default applies. paperSize ("letter", "a4", …) is the page size for
+// this PDF only; an empty one is omitted so the account's setting applies.
+func (c *Client) ExportPDF(noteIDs []string, pageBreak, paperSize string) (*http.Response, error) {
 	body := map[string]any{"note_ids": noteIDs}
 	if pageBreak != "" {
 		body["page_break"] = pageBreak
+	}
+	if paperSize != "" {
+		body["paper_size"] = paperSize
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

@@ -232,6 +232,9 @@ all the notes.
   --page-break new_page    (the default) every note starts on a new page
   --page-break continuous  each note follows the one before it
 
+--paper-size letter|legal|a3|a4|a5|b5 picks the page size for this PDF. Without
+it, your saved paper size is used (see 'harbor settings set --paper-size').
+
 The file is saved under the name the server gives it ("Notes (3).pdf"), in the
 current directory unless --output says otherwise. --output takes a file path, a
 directory (the server's name, there), or - for stdout.
@@ -245,6 +248,7 @@ That runs as an export job in the background, because a big notebook takes
 minutes.`,
 	Example: `  harbor export pdf --notes n1,n2,n3
   harbor export pdf --notes n1,n2 --page-break continuous -o trip.pdf
+  harbor export pdf --notes n1,n2 --paper-size a4
   harbor export pdf --notes n1,n2 --output ~/Downloads
   harbor export pdf --notes n1,n2 --output - > notes.pdf`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -257,6 +261,10 @@ minutes.`,
 		if err != nil {
 			return err
 		}
+		paperSize, err := pdfPaperSize(cmd)
+		if err != nil {
+			return err
+		}
 		out := stringFlag(cmd, "output")
 		if out == "" {
 			out = "."
@@ -266,7 +274,7 @@ minutes.`,
 			return err
 		}
 
-		resp, err := c.ExportPDF(notes, pageBreak)
+		resp, err := c.ExportPDF(notes, pageBreak, paperSize)
 		if err != nil {
 			return mapExportPDFError(err)
 		}
@@ -1097,6 +1105,7 @@ func init() {
 
 	exportPDFCmd.Flags().String("notes", "", "The note ids, comma-separated, in the order the PDF prints them (up to 50; required)")
 	exportPDFCmd.Flags().String("page-break", "new_page", "new_page (every note on a new page) or continuous (each note follows the one before it)")
+	exportPDFCmd.Flags().String("paper-size", "", "letter, legal, a3, a4, a5 or b5 (default: your saved paper size)")
 	exportPDFCmd.Flags().StringP("output", "o", "", "Where to write it: a path, a directory to take the server's filename, or - for stdout (default: the current directory)")
 	exportCmd.AddCommand(exportEnexCmd, exportPDFCmd)
 	rootCmd.AddCommand(exportCmd)

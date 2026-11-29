@@ -453,10 +453,11 @@ func notesExportFormat(cmd *cobra.Command) (string, error) {
 
 // notesExportRequest fetches one note in the given format. ENEX goes through the
 // selection export with exactly one id, which the server names after the note.
-func notesExportRequest(c *client.Client, id, format string, zip bool) (*http.Response, error) {
+// paperSize is used by PDF only; "" leaves the page size to the saved setting.
+func notesExportRequest(c *client.Client, id, format string, zip bool, paperSize string) (*http.Response, error) {
 	switch format {
 	case "pdf":
-		return c.ExportNotePDF(id)
+		return c.ExportNotePDF(id, paperSize)
 	case "html":
 		return c.ExportNoteHTML(id)
 	case "enex":
@@ -504,6 +505,8 @@ var notesExportCmd = &cobra.Command{
                      Any attachment that could not be combined is reported.
                      A note with --print-footer on gets its title and
                      "Page X of Y" at the bottom of each of its own pages.
+                     --paper-size letter|legal|a3|a4|a5|b5 picks the page
+                     size; without it, your saved paper size is used.
   --format html      one self-contained .html page that opens with no network:
                      the stylesheet and every attachment are inlined.
   --format enex      an Evernote .enex holding the note and its attachments.
@@ -523,6 +526,7 @@ and the title as a heading, so writing it back with 'notes update' would put all
 of that INTO the note. Use 'harbor notes get <id> --format markdown' for that.`,
 	Example: `  harbor notes export 9c2e...                     # Markdown, server's filename, here
   harbor notes export 9c2e... --format pdf
+  harbor notes export 9c2e... --format pdf --paper-size a4
   harbor notes export 9c2e... --format html --output ~/Downloads
   harbor notes export 9c2e... --format enex --output backup.enex
   harbor notes export 9c2e... --zip --output bundle.zip
@@ -539,6 +543,13 @@ of that INTO the note. Use 'harbor notes get <id> --format markdown' for that.`,
 		if zip && format != "markdown" {
 			return errors.New("--zip only applies to --format markdown")
 		}
+		if cmd.Flags().Changed("paper-size") && format != "pdf" {
+			return errors.New("--paper-size only applies to --format pdf")
+		}
+		paperSize, err := pdfPaperSize(cmd)
+		if err != nil {
+			return err
+		}
 		out := stringFlag(cmd, "output")
 		if out == "" {
 			out = "."
@@ -548,7 +559,7 @@ of that INTO the note. Use 'harbor notes get <id> --format markdown' for that.`,
 			return err
 		}
 
-		resp, err := notesExportRequest(c, args[0], format, zip)
+		resp, err := notesExportRequest(c, args[0], format, zip, paperSize)
 		if err != nil {
 			return mapNoteError(err)
 		}
@@ -776,6 +787,7 @@ func init() {
 	notesExportCmd.Flags().StringP("output", "o", "", "Where to write it: a path, a directory to take the server's filename, or - for stdout (default: the current directory)")
 	notesExportCmd.Flags().String("format", "markdown", "Export format: markdown|pdf|html|enex")
 	notesExportCmd.Flags().Bool("zip", false, "Markdown only: always produce a ZIP, even when the note has no attachments")
+	notesExportCmd.Flags().String("paper-size", "", "PDF only: letter, legal, a3, a4, a5 or b5 (default: your saved paper size)")
 
 	notesCmd.AddCommand(notesListCmd, notesGetCmd, notesCreateCmd, notesUpdateCmd, notesAppendCmd, notesDeleteCmd, notesExportCmd)
 	rootCmd.AddCommand(notesCmd)

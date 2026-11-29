@@ -764,6 +764,73 @@ func TestNotesExportPDFReportsSkippedAttachments(t *testing.T) {
 	}
 }
 
+// notesPDFMock answers the one-note PDF download with a small PDF, so a test can
+// read back the query the command sent.
+func notesPDFMock(t *testing.T) *apiMock {
+	t.Helper()
+	m := newAPIMock(t, map[string]mockReply{})
+	m.handler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `attachment; filename="Plan.pdf"`)
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("%PDF-1.3"))
+	}
+	return m
+}
+
+// TestNotesExportPDFPaperSize pins --paper-size to the paper_size query
+// parameter, and proves that without the flag no paper_size is sent at all, so
+// the server uses the saved setting.
+func TestNotesExportPDFPaperSize(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+		sent bool
+	}{
+		{"a4", []string{"--paper-size", "a4"}, "a4", true},
+		{"case is forgiven", []string{"--paper-size", "LEGAL"}, "legal", true},
+		{"not passed sends nothing", nil, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			m := notesPDFMock(t)
+			args := append([]string{"notes", "export", "n1", "--format", "pdf"}, tc.args...)
+			if _, err := runCLI(t, m, args...); err != nil {
+				t.Fatalf("%v: %v", args, err)
+			}
+			q := m.queryOf(t, "GET /api/v1/notes/n1/export.pdf")
+			if _, sent := q["paper_size"]; sent != tc.sent || q.Get("paper_size") != tc.want {
+				t.Errorf("query = %v, want paper_size %q (sent %v)", q, tc.want, tc.sent)
+			}
+		})
+	}
+}
+
+// TestNotesExportPaperSizeRefusals proves a bad size, and a size on a format
+// that has no pages, fail before any request is spent.
+func TestNotesExportPaperSizeRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--format", "pdf", "--paper-size", "a6"}, "--paper-size must be one of letter|legal|a3|a4|a5|b5"},
+		{[]string{"--format", "pdf", "--paper-size", "auto"}, "--paper-size must be one of letter|legal|a3|a4|a5|b5"},
+		{[]string{"--format", "html", "--paper-size", "a4"}, "--paper-size only applies to --format pdf"},
+		{[]string{"--paper-size", "a4"}, "--paper-size only applies to --format pdf"},
+	} {
+		m := newAPIMock(t, map[string]mockReply{})
+		_, err := runCLI(t, m, append([]string{"notes", "export", "n1"}, tc.args...)...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.want)
+		}
+		if len(m.calls()) != 0 {
+			t.Errorf("%v: no request should have been made, got %v", tc.args, m.calls())
+		}
+	}
+}
+
 // TestNotesExportZipIsMarkdownOnly refuses --zip with any other format before
 // a request is spent, rather than silently ignoring it.
 func TestNotesExportZipIsMarkdownOnly(t *testing.T) {

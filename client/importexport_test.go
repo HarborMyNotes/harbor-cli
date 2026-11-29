@@ -428,12 +428,12 @@ func TestExportENEXNotFound(t *testing.T) {
 }
 
 // TestExportPDF verifies the PDF POST sends the ids in the order given with the
-// page break, and streams the PDF back.
+// page break and paper size, and streams the PDF back.
 func TestExportPDF(t *testing.T) {
 	var rec recordedRequest
 	srv := newTestServer(t, &rec, 200, "%PDF-1.3")
 	defer srv.Close()
-	resp, err := testClient(srv.URL).ExportPDF([]string{"n3", "n1", "n2"}, "continuous")
+	resp, err := testClient(srv.URL).ExportPDF([]string{"n3", "n1", "n2"}, "continuous", "a5")
 	if err != nil {
 		t.Fatalf("ExportPDF error: %v", err)
 	}
@@ -447,6 +447,7 @@ func TestExportPDF(t *testing.T) {
 	var body struct {
 		NoteIDs   []string `json:"note_ids"`
 		PageBreak string   `json:"page_break"`
+		PaperSize string   `json:"paper_size"`
 	}
 	if err := json.Unmarshal(rec.Body, &body); err != nil {
 		t.Fatalf("body is not JSON: %v (%s)", err, rec.Body)
@@ -456,6 +457,9 @@ func TestExportPDF(t *testing.T) {
 	}
 	if body.PageBreak != "continuous" {
 		t.Errorf("page_break = %q", body.PageBreak)
+	}
+	if body.PaperSize != "a5" {
+		t.Errorf("paper_size = %q", body.PaperSize)
 	}
 	raw, _ := io.ReadAll(resp.Body)
 	if string(raw) != "%PDF-1.3" {
@@ -477,7 +481,7 @@ func TestExportPDFWaitsForASlowBuild(t *testing.T) {
 	c := testClient(srv.URL)
 	c.StallTimeout = 100 * time.Millisecond
 
-	resp, err := c.ExportPDF([]string{"n1"}, "new_page")
+	resp, err := c.ExportPDF([]string{"n1"}, "new_page", "")
 	if err != nil {
 		t.Fatalf("ExportPDF gave up on a slow build: %v", err)
 	}
@@ -492,19 +496,19 @@ func TestExportPDFWaitsForASlowBuild(t *testing.T) {
 	}
 }
 
-// TestExportPDFOmitsEmptyPageBreak pins that no page break leaves the field out,
-// so the server's own default applies.
+// TestExportPDFOmitsEmptyPageBreak pins that no page break and no paper size
+// leave both fields out, so the server's default and the saved setting apply.
 func TestExportPDFOmitsEmptyPageBreak(t *testing.T) {
 	var rec recordedRequest
 	srv := newTestServer(t, &rec, 200, "%PDF-1.3")
 	defer srv.Close()
-	resp, err := testClient(srv.URL).ExportPDF([]string{"n1"}, "")
+	resp, err := testClient(srv.URL).ExportPDF([]string{"n1"}, "", "")
 	if err != nil {
 		t.Fatalf("ExportPDF error: %v", err)
 	}
 	resp.Body.Close()
-	if strings.Contains(string(rec.Body), "page_break") {
-		t.Errorf("an empty page break was sent: %s", rec.Body)
+	if got := string(rec.Body); got != `{"note_ids":["n1"]}` {
+		t.Errorf("body = %s, want only the note ids", got)
 	}
 }
 
@@ -513,7 +517,7 @@ func TestExportPDFOmitsEmptyPageBreak(t *testing.T) {
 func TestExportPDFError(t *testing.T) {
 	srv := newTestServer(t, nil, 422, `{"error":{"code":"too_many_notes","message":"A PDF can hold up to 50 notes."}}`)
 	defer srv.Close()
-	resp, err := testClient(srv.URL).ExportPDF([]string{"n1"}, "new_page")
+	resp, err := testClient(srv.URL).ExportPDF([]string{"n1"}, "new_page", "")
 	if err == nil {
 		resp.Body.Close()
 		t.Fatal("expected error")

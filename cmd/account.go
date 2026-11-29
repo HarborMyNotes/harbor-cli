@@ -135,7 +135,9 @@ var accountExportCmd = &cobra.Command{
   --format pdf    one PDF of ONE notebook (needs --notebook), oldest note first,
                   with an outline of note titles and attached PDFs at the end.
                   --page-break new_page (the default) starts every note on a new
-                  page; --page-break continuous runs each note on after the last
+                  page; --page-break continuous runs each note on after the last.
+                  --paper-size letter|legal|a3|a4|a5|b5 picks the page size;
+                  without it, your saved paper size is used when the job runs
 
 The three ZIP formats include your attachments and an index of everything
 inside. Every format skips encrypted notes: the server holds only ciphertext for
@@ -165,6 +167,7 @@ ZIP, or the .pdf) straight to disk.`,
   harbor account export --format enex --notebook 5b1f2c9a
   harbor account export --format pdf --notebook 5b1f2c9a --download .
   harbor account export --format pdf --notebook 5b1f2c9a --page-break continuous
+  harbor account export --format pdf --notebook 5b1f2c9a --paper-size a4
   harbor account export --wait --download harbor-export.zip
   harbor account export --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -178,13 +181,17 @@ ZIP, or the .pdf) straight to disk.`,
 		if err != nil {
 			return err
 		}
+		paperSize, err := accountExportPaperSize(cmd, format)
+		if err != nil {
+			return err
+		}
 
 		c, _, err := loadClientFromConfig()
 		if err != nil {
 			return err
 		}
 
-		data, err := c.StartAccountExport(format, notebook, pageBreak)
+		data, err := c.StartAccountExport(format, notebook, pageBreak, paperSize)
 		if err != nil {
 			return mapAccountExportStartError(err, notebook)
 		}
@@ -193,7 +200,7 @@ ZIP, or the .pdf) straight to disk.`,
 		// necessarily the one you asked for: an already in-flight export of this
 		// format is handed back as-is. Say so rather than let the user believe
 		// their --notebook took effect.
-		accountWarnScopeMismatch(data, notebook, pageBreak)
+		accountWarnScopeMismatch(data, notebook, pageBreak, paperSize)
 
 		out := stringFlag(cmd, "download")
 		if !boolFlag(cmd, "wait") && out == "" {
@@ -492,6 +499,17 @@ func accountExportPageBreak(cmd *cobra.Command, format, notebook string) (string
 	return pdfPageBreak(cmd)
 }
 
+// accountExportPaperSize checks --paper-size and returns the size to send: the
+// flag's value for --format pdf, and "" for every other format, which has no
+// pages. Run after accountExportPageBreak, so a PDF without --notebook is
+// already refused.
+func accountExportPaperSize(cmd *cobra.Command, format string) (string, error) {
+	if format != "pdf" && cmd.Flags().Changed("paper-size") {
+		return "", errors.New("--paper-size only applies to --format pdf")
+	}
+	return pdfPaperSize(cmd)
+}
+
 // accountExportIsTerminal reports whether an export status is final, i.e. polling
 // it again will never show anything new.
 func accountExportIsTerminal(status string) bool {
@@ -504,15 +522,16 @@ func accountExportIsTerminal(status string) bool {
 }
 
 // accountWarnScopeMismatch prints a notice when the job the server handed back
-// does not cover the notebook, or use the page break, that was asked for.
+// does not cover the notebook, or use the page break or paper size, that was
+// asked for.
 //
 // Starting an export while one of that format is already queued or running
 // returns the EXISTING job, so the 202 describes a scope the caller may not have
 // requested. Silently rendering it would tell someone their notebook export
 // started when what they actually have is the whole-account export from ten
 // minutes ago. A PDF of the right notebook can still carry the other page
-// break, which nobody would notice until they opened the file.
-func accountWarnScopeMismatch(data []byte, wantNotebook, wantPageBreak string) {
+// break or paper size, which nobody would notice until they opened the file.
+func accountWarnScopeMismatch(data []byte, wantNotebook, wantPageBreak, wantPaperSize string) {
 	if wantNotebook == "" || jsonOutput {
 		return
 	}
@@ -522,9 +541,32 @@ func accountWarnScopeMismatch(data []byte, wantNotebook, wantPageBreak string) {
 			colorize("note:", text.FgYellow), accountExportScopeLabel(job))
 		return
 	}
+	var diffs []string
 	if got := str(job, "page_break"); wantPageBreak != "" && got != "" && got != wantPageBreak {
-		fmt.Fprintf(os.Stderr, "%s a PDF export of this notebook was already running, so that job was returned instead — it uses --page-break %s, not %s.\n",
-			colorize("note:", text.FgYellow), got, wantPageBreak)
+		diffs = append(diffs, fmt.Sprintf("--page-break %s, not %s", got, wantPageBreak))
+	}
+	// Only a PDF job carries paper_size, and "" on either side means the saved
+	// setting, so the raw values compare directly.
+	if got, ok := job["paper_size"].(string); ok && got != wantPaperSize {
+		diffs = append(diffs, accountExportPaperSizeDiff(got, wantPaperSize))
+	}
+	if len(diffs) > 0 {
+		fmt.Fprintf(os.Stderr, "%s a PDF export of this notebook was already running, so that job was returned instead — it uses %s.\n",
+			colorize("note:", text.FgYellow), strings.Join(diffs, "; and "))
+	}
+}
+
+// accountExportPaperSizeDiff words how the handed-back job's paper size differs
+// from the one asked for, for the already-running notice. "" on either side is
+// the saved setting.
+func accountExportPaperSizeDiff(got, want string) string {
+	switch {
+	case got == "":
+		return "your saved paper size, not --paper-size " + want
+	case want == "":
+		return "--paper-size " + got + ", not your saved paper size"
+	default:
+		return "--paper-size " + got + ", not " + want
 	}
 }
 
@@ -1336,6 +1378,9 @@ func displayExportJobCard(data []byte, downloading bool) {
 	if pageBreak := str(j, "page_break"); pageBreak != "" {
 		pairs = append(pairs, [2]string{"Page break", accountExportPageBreakLabel(pageBreak)})
 	}
+	if paperSize, ok := j["paper_size"].(string); ok {
+		pairs = append(pairs, [2]string{"Paper size", accountExportPaperSizeLabel(paperSize)})
+	}
 	pairs = append(pairs, [2]string{"Status", colorizeStatus(status)})
 
 	// A queued export is waiting its turn behind the server-wide one-at-a-time
@@ -1492,6 +1537,15 @@ func accountExportPageBreakLabel(pageBreak string) string {
 	default:
 		return pageBreak
 	}
+}
+
+// accountExportPaperSizeLabel renders a PDF export's paper size for humans. ""
+// means the job uses the account's setting, read when it runs.
+func accountExportPaperSizeLabel(size string) string {
+	if size == "" {
+		return "your saved paper size"
+	}
+	return paperSizeName(size)
 }
 
 // accountArticle picks "a" or "an" for a format label.
@@ -1680,6 +1734,7 @@ func init() {
 	accountExportCmd.Flags().String("format", "", "Export format: enex (default), html, markdown or pdf (pdf needs --notebook)")
 	accountExportCmd.Flags().String("notebook", "", "Export only this notebook id (default: the whole account)")
 	accountExportCmd.Flags().String("page-break", "new_page", "PDF only: new_page (every note on a new page) or continuous (each note follows the one before it)")
+	accountExportCmd.Flags().String("paper-size", "", "PDF only: letter, legal, a3, a4, a5 or b5 (default: your saved paper size)")
 	accountExportCmd.Flags().Bool("wait", false, "Poll until the export finishes instead of returning the job id")
 	accountExportCmd.Flags().String("download", "", "Save the finished file here, as it is (implies --wait; - for stdout, a directory to use the server's filename)")
 	accountExportCmd.Flags().Duration("poll-interval", 5*time.Second, "How often to poll while waiting")
