@@ -6,19 +6,24 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/HarborMyNotes/harbor-cli/client"
 	"github.com/spf13/cobra"
 )
 
 // settingsCmd is the parent for account-level user preferences (theme, default
-// notebook, sort, locale, timezone, notification and editor preferences).
+// notebook, sort, locale, timezone, notification and editor preferences). Run
+// on its own it shows them, like 'harbor settings get'.
 var settingsCmd = &cobra.Command{
 	Use:     "settings",
 	Aliases: []string{"prefs", "preferences"},
 	Short:   "View and update your account preferences",
 	GroupID: groupAccount,
+	RunE:    runSettingsGet,
 	Long: `View and update your account-level preferences.
+
+Run 'harbor settings' on its own to see them (the same as 'harbor settings get').
 
 Settings cover your theme, default notebook, default note sort, locale, timezone,
 notification preferences, and editor preferences. They are account metadata (not
@@ -36,18 +41,22 @@ var settingsGetCmd = &cobra.Command{
 	Long:  "Show the effective settings for your account (stored values overlaid on the built-in defaults, so the view is always complete even before your first change).",
 	Example: `  harbor settings get
   harbor settings get --json | jq .data.theme`,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		c, _, err := loadClientFromConfig()
-		if err != nil {
-			return err
-		}
-		data, err := c.GetSettings()
-		if err != nil {
-			return err
-		}
-		printResult(data, displaySettings)
-		return nil
-	},
+	RunE: runSettingsGet,
+}
+
+// runSettingsGet fetches and prints the effective settings. Both 'harbor
+// settings' and 'harbor settings get' run it, so the two always show the same.
+func runSettingsGet(cmd *cobra.Command, args []string) error {
+	c, _, err := loadClientFromConfig()
+	if err != nil {
+		return err
+	}
+	data, err := c.GetSettings()
+	if err != nil {
+		return err
+	}
+	printResult(data, displaySettings)
+	return nil
 }
 
 // settingsSetCmd applies a partial update. Only the flags the user explicitly
@@ -67,21 +76,31 @@ The default notebook is handled three ways:
   --clear-default-notebook    clear it (no default notebook)
   (neither)                   leave it unchanged
 
+--checked-color sets the color of a ticked checklist box in your own notes:
+default (Harbor's accent color) or grey. Print, exports and shared pages always use the
+default.
+
 The security-email preference cannot be disabled, so there is no flag for it.`,
 	Example: `  harbor settings set --theme dark
   harbor settings set --editor-font-size 18 --editor-show-word-count
   harbor settings set --editor-show-list-guides=false
   harbor settings set --editor-hide-checked
+  harbor settings set --checked-color grey
   harbor settings set --default-notebook 5b1f2c9a-... --default-sort title
   harbor settings set --clear-default-notebook --email-product-news=false`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, _, err := loadClientFromConfig()
+		// The body is built (and checked) before the client loads, so a bad value
+		// fails the same way whether or not you are signed in.
+		body, err := settingsBuildSetBody(cmd)
 		if err != nil {
 			return err
 		}
-		body := settingsBuildSetBody(cmd)
 		if len(body) == 0 {
 			return errors.New("nothing to update — pass at least one flag (see 'harbor settings set --help')")
+		}
+		c, _, err := loadClientFromConfig()
+		if err != nil {
+			return err
 		}
 		data, err := c.UpdateSettings(body)
 		if err != nil {
@@ -97,7 +116,8 @@ The security-email preference cannot be disabled, so there is no flag for it.`,
 // through; the nested notification_prefs / editor_prefs objects are included
 // only when at least one of their sub-fields changed (and then carry ONLY those
 // changed sub-fields, so the server deep-merge never clobbers untouched prefs).
-func settingsBuildSetBody(cmd *cobra.Command) map[string]any {
+// It returns an error for a flag value the server is known to refuse.
+func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 	body := map[string]any{}
 
 	// Top-level scalars — each is sent only when explicitly set.
@@ -136,11 +156,35 @@ func settingsBuildSetBody(cmd *cobra.Command) map[string]any {
 	addBoolIfChanged(cmd, editor, "editor-show-word-count", "show_word_count")
 	addBoolIfChanged(cmd, editor, "editor-show-list-guides", "show_list_guides")
 	addBoolIfChanged(cmd, editor, "editor-hide-checked", "hide_checked")
+	if cmd.Flags().Changed("checked-color") {
+		color, err := settingsCheckedColor(stringFlag(cmd, "checked-color"))
+		if err != nil {
+			return nil, err
+		}
+		editor["checked_color"] = color
+	}
 	if len(editor) > 0 {
 		body["editor_prefs"] = editor
 	}
 
-	return body
+	return body, nil
+}
+
+// settingsCheckedColors are the values the server accepts for
+// editor_prefs.checked_color; it answers anything else with a 422.
+var settingsCheckedColors = []string{"default", "grey"}
+
+// settingsCheckedColor checks a --checked-color value before any request, so a
+// typo fails with the allowed list. Case and outer spaces are forgiven because
+// the server only takes the lowercase spelling.
+func settingsCheckedColor(value string) (string, error) {
+	color := strings.ToLower(strings.TrimSpace(value))
+	for _, valid := range settingsCheckedColors {
+		if color == valid {
+			return color, nil
+		}
+	}
+	return "", fmt.Errorf("--checked-color must be one of %s", strings.Join(settingsCheckedColors, "|"))
 }
 
 // ===========================================================================
@@ -186,11 +230,22 @@ func displaySettings(data []byte) {
 			[2]string{"  Show word count", boolMark(boolean(e, "show_word_count"))},
 			[2]string{"  Show list guide lines", boolMark(boolean(e, "show_list_guides"))},
 			[2]string{"  Hide checked items", boolMark(boolean(e, "hide_checked"))},
+			[2]string{"  Checked box color", settingsCheckedColorLabel(e)},
 		)
 	}
 
 	pairs = append(pairs, [2]string{"Updated", epochMS(num(s, "updated_at"))})
 	printKV(pairs)
+}
+
+// settingsCheckedColorLabel renders editor_prefs.checked_color as the value you
+// would pass to --checked-color. A missing value reads as "default", because
+// that is what the server means by it.
+func settingsCheckedColorLabel(editor map[string]any) string {
+	if color := str(editor, "checked_color"); color != "" {
+		return color
+	}
+	return "default"
 }
 
 // settingsDefaultNotebook renders the default notebook id, or a dim placeholder
@@ -219,6 +274,7 @@ func init() {
 	settingsSetCmd.Flags().Bool("editor-show-word-count", false, "Show the editor word count")
 	settingsSetCmd.Flags().Bool("editor-show-list-guides", false, "Show list guide lines beside nested list items")
 	settingsSetCmd.Flags().Bool("editor-hide-checked", false, "Hide ticked checklist items in the note editor")
+	settingsSetCmd.Flags().String("checked-color", "", "Color of a ticked checklist box: default or grey")
 
 	// set — notification preferences (email_security is omitted on purpose).
 	settingsSetCmd.Flags().Bool("email-reminders", false, "Email me about reminders")

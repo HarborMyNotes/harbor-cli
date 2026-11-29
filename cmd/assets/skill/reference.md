@@ -518,7 +518,7 @@ Account preferences (NOT synced; last-write-wins). `set` is a partial update.
 
 | Command | What it does |
 |---|---|
-| `harbor settings get` | Effective settings |
+| `harbor settings get` | Effective settings (plain `harbor settings` does the same) |
 | `harbor settings set` | Update (only flags you pass) |
 
 `set` flags: `--theme system\|light\|dark`, `--default-notebook <id>` /
@@ -528,7 +528,9 @@ Account preferences (NOT synced; last-write-wins). `set` is a partial update.
 `--editor-autosave`, `--editor-spellcheck`, `--editor-show-word-count`,
 `--editor-show-list-guides`, `--editor-hide-checked` (hide ticked checklist
 items in the note editor; they stay in the note, and `notes get` and exports
-still return them). Turn a switch off with `=false`
+still return them), `--checked-color default\|grey` (the color of a ticked
+checklist box in your own notes: `default` is Harbor's accent color; print,
+exports and shared pages always use the default). Turn a switch off with `=false`
 (e.g. `--editor-show-list-guides=false`).
 
 ---
