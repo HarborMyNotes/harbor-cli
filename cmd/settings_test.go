@@ -448,6 +448,7 @@ func TestSettingsSetPaperSizeWireBody(t *testing.T) {
 	}{
 		{"a4", []string{"--paper-size", "a4"}, `"paper_size":"a4","paper_size_auto":"letter"`, `{"paper_size":"a4"}`, "A4"},
 		{"auto sends empty", []string{"--paper-size", "auto"}, `"paper_size":"","paper_size_auto":"a4"`, `{"paper_size":""}`, "Automatic (A4)"},
+		{"automatic is auto", []string{"--paper-size", "Automatic"}, `"paper_size":"","paper_size_auto":"letter"`, `{"paper_size":""}`, "Automatic (Letter)"},
 		{"case and spaces are forgiven", []string{"--paper-size", " B5 "}, `"paper_size":"b5"`, `{"paper_size":"b5"}`, "B5"},
 		{"sent beside another setting", []string{"--paper-size=letter", "--theme", "dark"}, `"paper_size":"letter"`, `{"paper_size":"letter","theme":"dark"}`, "Letter"},
 		{"not passed sends nothing for it", []string{"--theme", "dark"}, `"paper_size":"","paper_size_auto":"letter"`, `{"theme":"dark"}`, "Automatic (Letter)"},
@@ -476,7 +477,7 @@ func TestSettingsSetPaperSizeWireBody(t *testing.T) {
 // in the CLI with the allowed list, and that no request is made — not even when
 // it sits beside a valid flag.
 func TestSettingsSetPaperSizeRefused(t *testing.T) {
-	for _, value := range []string{"a6", "tabloid", "automatic", "", "null"} {
+	for _, value := range []string{"a6", "tabloid", "autom", "", "null"} {
 		t.Run(value, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{})
 			_, err := runCLI(t, m, "settings", "set", "--theme", "dark", "--paper-size", value)

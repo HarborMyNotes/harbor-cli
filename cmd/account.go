@@ -1540,10 +1540,11 @@ func accountExportPageBreakLabel(pageBreak string) string {
 }
 
 // accountExportPaperSizeLabel renders a PDF export's paper size for humans. ""
-// means the job uses the account's setting, read when it runs.
+// means the job uses the account's setting as it stands when the job runs, so a
+// setting changed since then does not describe a finished file.
 func accountExportPaperSizeLabel(size string) string {
 	if size == "" {
-		return "your saved paper size"
+		return "your saved paper size, read when the job runs"
 	}
 	return paperSizeName(size)
 }

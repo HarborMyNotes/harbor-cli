@@ -94,6 +94,8 @@ cmd/                    cobra command tree — ONE FILE PER DOMAIN
   display.go            color, JSON-navigation + formatting helpers, tables, error rendering
   flags.go              shared flag helpers (paging, partial-update body building)
   input.go              body input (--content/--file/--stdin) + flexible time parsing
+  papersize.go          the PDF paper sizes: --paper-size checks and labels, shared by
+                        settings and the three PDF commands
   auth.go               login, logout, whoami, auth refresh, public recovery flows
   notebooks.go          notes.go  tags.go  note_tags.go  sync.go  files.go  search.go
   history.go  trash.go  templates.go  shortcuts.go  reminders.go  insights.go

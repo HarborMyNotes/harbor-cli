@@ -110,7 +110,7 @@ Bodies are Markdown (default) or HTML (`--format`), supplied via `--content`,
 | `harbor notes links <id>` | Outgoing `harbor:note` links | paging |
 | `harbor notes backlinks <id>` | Live notes linking here | paging |
 | `harbor notes audit <id>` | Change log | `--action create\|update\|append\|delete\|restore\|tag\|move\|share`, `--order created_at\|usn`, paging |
-| `harbor notes export <id>` | Write ONE note to a file | `--format markdown\|pdf\|html\|enex` (default markdown), `--output` (default: the current directory under the server's filename; a path, a directory, or `-` = stdout), `--zip` (Markdown only) |
+| `harbor notes export <id>` | Write ONE note to a file | `--format markdown\|pdf\|html\|enex` (default markdown), `--output` (default: the current directory under the server's filename; a path, a directory, or `-` = stdout), `--zip` (Markdown only), `--paper-size letter\|legal\|a3\|a4\|a5\|b5` (PDF only; default: the saved setting) |
 
 On `notes list`, `--meta` is a switch that omits bodies for lighter list
 payloads; it is not the metadata filter (that is `--meta-eq`). List sort fields:

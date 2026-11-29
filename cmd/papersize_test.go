@@ -70,12 +70,12 @@ func TestPDFPaperSize(t *testing.T) {
 	}
 }
 
-// TestSettingsPaperSize covers 'settings set --paper-size': auto stores "" (the
-// server's Automatic), a size stores itself, and anything else is refused with
-// the list that includes auto.
+// TestSettingsPaperSize covers 'settings set --paper-size': auto (or automatic)
+// stores "" (the server's Automatic), a size stores itself, and anything else is
+// refused with the list that includes auto.
 func TestSettingsPaperSize(t *testing.T) {
 	accepted := map[string]string{
-		"auto": "", "AUTO": "", " auto ": "",
+		"auto": "", "AUTO": "", " auto ": "", "automatic": "", "Automatic": "",
 		"letter": "letter", "legal": "legal", "a3": "a3", "a4": "a4", "a5": "a5", "b5": "b5", "A5": "a5",
 	}
 	for value, want := range accepted {
@@ -84,7 +84,7 @@ func TestSettingsPaperSize(t *testing.T) {
 			t.Errorf("%q = %q, %v; want %q", value, got, err, want)
 		}
 	}
-	for _, value := range []string{"", "automatic", "a6", "null", "Letter (8.5 × 11 in)"} {
+	for _, value := range []string{"", "autom", "a6", "null", "Letter (8.5 × 11 in)"} {
 		_, err := settingsPaperSize(value)
 		if err == nil || !strings.Contains(err.Error(), "--paper-size must be one of auto|letter|legal|a3|a4|a5|b5") {
 			t.Errorf("%q: err = %v, want the list with auto", value, err)
@@ -93,8 +93,9 @@ func TestSettingsPaperSize(t *testing.T) {
 }
 
 // TestPaperSizeSettingLabel pins the labels 'settings get' shows, which match
-// the apps' picker: the short name for a size, Automatic with the size the
-// server resolves it to, and plain Automatic when the server does not say.
+// the web app's picker: the short name for a size, Automatic with the size the
+// server resolves it to, and plain Automatic when the server does not say or
+// sends a value the CLI does not know.
 func TestPaperSizeSettingLabel(t *testing.T) {
 	cases := []struct {
 		size, auto, want string
@@ -105,7 +106,9 @@ func TestPaperSizeSettingLabel(t *testing.T) {
 		{"", "a4", "Automatic (A4)"},
 		{"", "letter", "Automatic (Letter)"},
 		{"", "", "Automatic"},
-		{"tabloid", "", "tabloid"},
+		{"", "tabloid", "Automatic"},
+		{"tabloid", "a4", "Automatic (A4)"},
+		{"tabloid", "", "Automatic"},
 	}
 	for _, tc := range cases {
 		if got := paperSizeSettingLabel(tc.size, tc.auto); got != tc.want {

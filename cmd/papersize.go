@@ -14,8 +14,8 @@ import (
 // Harbor app lists them. The server answers any other value with a 422.
 var paperSizes = []string{"letter", "legal", "a3", "a4", "a5", "b5"}
 
-// paperSizeNames are the short names the apps show for each size, so the CLI
-// says "A4" where the web app says "A4".
+// paperSizeNames are the short names the apps put inside "Automatic (…)", used
+// by the CLI wherever it names a size.
 var paperSizeNames = map[string]string{
 	"letter": "Letter",
 	"legal":  "Legal",
@@ -26,8 +26,12 @@ var paperSizeNames = map[string]string{
 }
 
 // paperSizeAuto is the --paper-size word for Automatic on 'settings set'. The
-// server stores Automatic as "", which no one can type as a flag value.
+// server stores Automatic as "", which reads as a mistake on a command line.
 const paperSizeAuto = "auto"
+
+// paperSizeAutoAlias is also taken for Automatic, because 'settings get' prints
+// the word in full.
+const paperSizeAutoAlias = "automatic"
 
 // normalizePaperSize forgives case and outer spaces, because the server only
 // takes the lowercase spelling.
@@ -43,8 +47,9 @@ func isPaperSize(size string) bool {
 
 // pdfPaperSize reads --paper-size on a PDF command. An unset flag returns "", and
 // the client then leaves paper_size off the request so the server uses the saved
-// setting. "auto" is refused: on a request, "" means the saved setting, not
-// Automatic, so the CLI has nothing honest to send for it.
+// setting. Only the six sizes are taken: "" on a request means the saved setting,
+// not Automatic, so "auto" here would need a settings read to learn which size
+// Automatic stands for.
 func pdfPaperSize(cmd *cobra.Command) (string, error) {
 	if !cmd.Flags().Changed("paper-size") {
 		return "", nil
@@ -60,7 +65,7 @@ func pdfPaperSize(cmd *cobra.Command) (string, error) {
 // store: "auto" becomes "" (Automatic), and a size is stored as itself.
 func settingsPaperSize(value string) (string, error) {
 	size := normalizePaperSize(value)
-	if size == paperSizeAuto {
+	if size == paperSizeAuto || size == paperSizeAutoAlias {
 		return "", nil
 	}
 	if isPaperSize(size) {
@@ -78,16 +83,17 @@ func paperSizeName(size string) string {
 	return size
 }
 
-// paperSizeSettingLabel renders the saved paper size the way the apps' picker
+// paperSizeSettingLabel renders the saved paper size the way the web app's picker
 // does: "A4" for a size, and "Automatic (A4)" for Automatic, with auto being the
-// server's paper_size_auto. With no paper_size_auto (an older server) Automatic
-// is plain "Automatic".
+// server's paper_size_auto. A value it does not know reads as Automatic, which is
+// what the server builds on, and a missing or unknown paper_size_auto (an older
+// server) leaves plain "Automatic".
 func paperSizeSettingLabel(size, auto string) string {
-	if size != "" {
-		return paperSizeName(size)
+	if isPaperSize(size) {
+		return paperSizeNames[size]
 	}
-	if auto == "" {
-		return "Automatic"
+	if isPaperSize(auto) {
+		return "Automatic (" + paperSizeNames[auto] + ")"
 	}
-	return "Automatic (" + paperSizeName(auto) + ")"
+	return "Automatic"
 }
