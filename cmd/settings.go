@@ -13,8 +13,8 @@ import (
 )
 
 // settingsCmd is the parent for account-level user preferences (theme, default
-// notebook, sort, locale, timezone, notification and editor preferences). Run
-// on its own it shows them, like 'harbor settings get'.
+// notebook, sort, locale, timezone, paper size, notification and editor
+// preferences). Run on its own it shows them, like 'harbor settings get'.
 var settingsCmd = &cobra.Command{
 	Use:     "settings",
 	Aliases: []string{"prefs", "preferences"},
@@ -26,8 +26,9 @@ var settingsCmd = &cobra.Command{
 Run 'harbor settings' on its own to see them (the same as 'harbor settings get').
 
 Settings cover your theme, default notebook, default note sort, locale, timezone,
-notification preferences, and editor preferences. They are account metadata (not
-note data) and are NOT part of the sync stream — last write wins across devices.
+paper size, notification preferences, and editor preferences. They are account
+metadata (not note data) and are NOT part of the sync stream — last write wins
+across devices.
 
 'set' is a partial update: only the flags you actually pass are sent, and the
 server deep-merges the nested notification/editor preferences, so you can change
@@ -80,12 +81,20 @@ The default notebook is handled three ways:
 default (Harbor's accent color) or grey. Print, exports and shared pages always use the
 default.
 
+--paper-size sets the page size of every PDF Harbor makes: letter, legal, a3, a4,
+a5 or b5. auto (Automatic, the default) picks Letter or A4 from your timezone;
+'harbor settings get' shows which, as "Automatic (A4)".
+Printing is not affected. A single PDF can use another size with its own
+--paper-size flag.
+
 The security-email preference cannot be disabled, so there is no flag for it.`,
 	Example: `  harbor settings set --theme dark
   harbor settings set --editor-font-size 18 --editor-show-word-count
   harbor settings set --editor-show-list-guides=false
   harbor settings set --editor-hide-checked
   harbor settings set --checked-color grey
+  harbor settings set --paper-size a4
+  harbor settings set --paper-size auto
   harbor settings set --default-notebook 5b1f2c9a-... --default-sort title
   harbor settings set --clear-default-notebook --email-product-news=false`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -125,6 +134,13 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 	addStringIfChanged(cmd, body, "default-sort", "default_sort")
 	addStringIfChanged(cmd, body, "locale", "locale")
 	addStringIfChanged(cmd, body, "timezone", "timezone")
+	if cmd.Flags().Changed("paper-size") {
+		size, err := settingsPaperSize(stringFlag(cmd, "paper-size"))
+		if err != nil {
+			return nil, err
+		}
+		body["paper_size"] = size
+	}
 
 	// default_notebook_id is nullable: --default-notebook adopts an id while
 	// --clear-default-notebook sends an explicit JSON null. They are mutually
@@ -206,6 +222,7 @@ func displaySettings(data []byte) {
 		{"Default sort", str(s, "default_sort")},
 		{"Locale", str(s, "locale")},
 		{"Timezone", str(s, "timezone")},
+		{"Paper size", paperSizeSettingLabel(str(s, "paper_size"), str(s, "paper_size_auto"))},
 	}
 
 	// Notification preferences (nested).
@@ -265,6 +282,7 @@ func init() {
 	settingsSetCmd.Flags().String("default-sort", "", "Default note sort: -updated_at, updated_at, -created_at, created_at, title, or -title")
 	settingsSetCmd.Flags().String("locale", "", "Locale as a BCP-47 tag (e.g. en-US)")
 	settingsSetCmd.Flags().String("timezone", "", "IANA timezone (e.g. America/New_York)")
+	settingsSetCmd.Flags().String("paper-size", "", "Page size of every PDF: auto, letter, legal, a3, a4, a5, or b5")
 
 	// set — editor preferences.
 	settingsSetCmd.Flags().Int("editor-font-size", 0, "Editor font size (10–32)")

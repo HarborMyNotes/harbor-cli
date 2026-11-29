@@ -23,6 +23,7 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().String("default-sort", "", "")
 	c.Flags().String("locale", "", "")
 	c.Flags().String("timezone", "", "")
+	c.Flags().String("paper-size", "", "")
 	c.Flags().Int("editor-font-size", 0, "")
 	c.Flags().String("editor-font-family", "", "")
 	c.Flags().Bool("editor-spellcheck", false, "")
@@ -75,7 +76,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 		t.Errorf("notification_prefs should be absent, body = %v", body)
 	}
 	// Untouched scalars must be absent too.
-	for _, k := range []string{"locale", "timezone", "default_sort", "default_notebook_id"} {
+	for _, k := range []string{"locale", "timezone", "default_sort", "default_notebook_id", "paper_size"} {
 		if _, ok := body[k]; ok {
 			t.Errorf("%s should be absent, body = %v", k, body)
 		}
@@ -432,6 +433,118 @@ func TestDisplaySettingsCheckedColor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSettingsSetPaperSizeWireBody runs the real 'settings set' against a mock
+// API and pins the exact PUT body: paper_size is top level, auto is sent as ""
+// (Automatic), and the reply is shown with the new Paper size row.
+func TestSettingsSetPaperSizeWireBody(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		reply string
+		want  string
+		shown string
+	}{
+		{"a4", []string{"--paper-size", "a4"}, `"paper_size":"a4","paper_size_auto":"letter"`, `{"paper_size":"a4"}`, "A4"},
+		{"auto sends empty", []string{"--paper-size", "auto"}, `"paper_size":"","paper_size_auto":"a4"`, `{"paper_size":""}`, "Automatic (A4)"},
+		{"automatic is auto", []string{"--paper-size", "Automatic"}, `"paper_size":"","paper_size_auto":"letter"`, `{"paper_size":""}`, "Automatic (Letter)"},
+		{"case and spaces are forgiven", []string{"--paper-size", " B5 "}, `"paper_size":"b5"`, `{"paper_size":"b5"}`, "B5"},
+		{"sent beside another setting", []string{"--paper-size=letter", "--theme", "dark"}, `"paper_size":"letter"`, `{"paper_size":"letter","theme":"dark"}`, "Letter"},
+		{"not passed sends nothing for it", []string{"--theme", "dark"}, `"paper_size":"","paper_size_auto":"letter"`, `{"theme":"dark"}`, "Automatic (Letter)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"theme":"dark",` + tc.reply + `}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			out, err := runCLI(t, m, args...)
+			if err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+			if got := settingsRowValue(t, out, "Paper size"); got != tc.shown {
+				t.Errorf("Paper size row = %q, want %q:\n%s", got, tc.shown, out)
+			}
+		})
+	}
+}
+
+// TestSettingsSetPaperSizeRefused verifies a size the server would refuse fails
+// in the CLI with the allowed list, and that no request is made — not even when
+// it sits beside a valid flag.
+func TestSettingsSetPaperSizeRefused(t *testing.T) {
+	for _, value := range []string{"a6", "tabloid", "autom", "", "null"} {
+		t.Run(value, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{})
+			_, err := runCLI(t, m, "settings", "set", "--theme", "dark", "--paper-size", value)
+			if err == nil {
+				t.Fatalf("--paper-size %q should be refused", value)
+			}
+			if !strings.Contains(err.Error(), "--paper-size must be one of auto|letter|legal|a3|a4|a5|b5") {
+				t.Errorf("error = %q, want the allowed list", err)
+			}
+			if calls := m.calls(); len(calls) != 0 {
+				t.Errorf("a refused value must not reach the server, got %v", calls)
+			}
+		})
+	}
+}
+
+// TestDisplaySettingsPaperSize verifies the "Paper size" row reads like the
+// apps' picker and sits right after "Timezone", the setting Automatic follows.
+func TestDisplaySettingsPaperSize(t *testing.T) {
+	cases := []struct {
+		name   string
+		fields string
+		want   string
+	}{
+		{"a size", `"paper_size":"a4","paper_size_auto":"letter"`, "A4"},
+		{"automatic names its size", `"paper_size":"","paper_size_auto":"a4"`, "Automatic (A4)"},
+		{"automatic without paper_size_auto", `"paper_size":""`, "Automatic"},
+		{"an older server sends neither", ``, "Automatic"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := `"timezone":"Europe/Zurich"`
+			if tc.fields != "" {
+				fields += "," + tc.fields
+			}
+			out := captureStdout(t, func() { displaySettings([]byte(`{"data":{` + fields + `}}`)) })
+			if got := settingsRowValue(t, out, "Paper size"); got != tc.want {
+				t.Errorf("value = %q, want %q:\n%s", got, tc.want, out)
+			}
+			lines := strings.Split(out, "\n")
+			row, zone := -1, -1
+			for i, l := range lines {
+				if strings.Contains(l, "Paper size") {
+					row = i
+				}
+				if strings.Contains(l, "Timezone") {
+					zone = i
+				}
+			}
+			if zone == -1 || row != zone+1 {
+				t.Errorf("row %d should come right after \"Timezone\" (row %d):\n%s", row, zone, out)
+			}
+		})
+	}
+}
+
+// settingsRowValue returns the value cell of the settings row with the given
+// label, trimmed of the table's padding and borders.
+func settingsRowValue(t *testing.T, out, label string) string {
+	t.Helper()
+	for _, l := range strings.Split(out, "\n") {
+		if parts := strings.SplitN(l, label, 2); len(parts) == 2 {
+			return strings.Trim(parts[1], " │")
+		}
+	}
+	t.Fatalf("no %q row:\n%s", label, out)
+	return ""
 }
 
 // TestSettingsBareShowsSettings verifies 'harbor settings' on its own fetches

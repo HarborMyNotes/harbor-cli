@@ -10,10 +10,11 @@ package client
 // folders matching the notebooks, attachments alongside) or "pdf" (one PDF of a
 // single notebook, oldest note first) — and notebookID scopes the export to a
 // single notebook. "pdf" needs a notebookID; the server refuses it without one.
-// pageBreak ("new_page" or "continuous") applies to "pdf" only. Empty values are
-// omitted so the server's defaults apply. Returns the data-wrapped job
-// ({export_job_id, status, format, notebook_id, notebook_name}); the response
-// status is 202 Accepted.
+// pageBreak ("new_page" or "continuous") and paperSize ("letter", "a4", …) apply
+// to "pdf" only. Empty values are omitted so the server's defaults apply; for
+// paperSize that is the account's paper size setting, read when the job runs.
+// Returns the data-wrapped job ({export_job_id, status, format, notebook_id,
+// notebook_name}); the response status is 202 Accepted.
 //
 // An account holds at most one live export PER FORMAT, and scope does not create
 // a slot of its own. A queued/running export of the same format is handed back rather
@@ -21,7 +22,7 @@ package client
 // export_exists whose details carry export_job_id, format, scope, notebook_id,
 // notebook_name and result_expires_at — everything needed to explain the refusal
 // without a second request.
-func (c *Client) StartAccountExport(format, notebookID, pageBreak string) ([]byte, error) {
+func (c *Client) StartAccountExport(format, notebookID, pageBreak, paperSize string) ([]byte, error) {
 	body := map[string]any{}
 	if format != "" {
 		body["format"] = format
@@ -31,6 +32,9 @@ func (c *Client) StartAccountExport(format, notebookID, pageBreak string) ([]byt
 	}
 	if pageBreak != "" {
 		body["page_break"] = pageBreak
+	}
+	if paperSize != "" {
+		body["paper_size"] = paperSize
 	}
 	return c.doPost("/account/export", body)
 }
@@ -65,7 +69,8 @@ func (c *Client) DeleteAccountExport(id string) ([]byte, error) {
 // result_expires_at. Progress is reported in NOTES via total_units/done_units, a
 // queued job carries its 1-based queue_position, a completed one its
 // completed_at and skipped_encrypted, and a failed one its error_text. A pdf
-// export also carries its page_break.
+// export also carries its page_break and paper_size ("" means the account's
+// setting).
 func (c *Client) GetAccountExport(id string) ([]byte, error) {
 	return c.doGet("/account/export/"+id, nil)
 }

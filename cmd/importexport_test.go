@@ -1306,8 +1306,35 @@ func TestExportPDFSendsIdsInOrderAndPageBreak(t *testing.T) {
 	}
 }
 
-// TestExportPDFRefusesBadFlagsWithoutARequest proves a missing --notes and a bad
-// --page-break fail locally, before any request is spent.
+// TestExportPDFSendsPaperSize pins --paper-size into the body as paper_size, and
+// proves that without the flag the field is left out, so the saved setting
+// applies.
+func TestExportPDFSendsPaperSize(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+		sent bool
+	}{
+		{nil, "", false},
+		{[]string{"--paper-size", "a3"}, "a3", true},
+		{[]string{"--paper-size", " A5 "}, "a5", true},
+	} {
+		t.Chdir(t.TempDir())
+		m := pdfExportMock(t, "", "")
+		args := append([]string{"export", "pdf", "--notes", "n1,n2"}, tc.args...)
+		if _, err := runCLI(t, m, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		body := m.bodyOf(t, "POST /api/v1/export/pdf")
+		got, sent := body["paper_size"]
+		if sent != tc.sent || (sent && got != tc.want) {
+			t.Errorf("%v: body = %v, want paper_size %q (sent %v)", args, body, tc.want, tc.sent)
+		}
+	}
+}
+
+// TestExportPDFRefusesBadFlagsWithoutARequest proves a missing --notes, a bad
+// --page-break and a bad --paper-size fail locally, before any request is spent.
 func TestExportPDFRefusesBadFlagsWithoutARequest(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
@@ -1317,6 +1344,9 @@ func TestExportPDFRefusesBadFlagsWithoutARequest(t *testing.T) {
 		{[]string{"export", "pdf", "--notes", " , "}, "--notes is required"},
 		{[]string{"export", "pdf", "--notes", "n1", "--page-break", "new-page"}, "--page-break must be one of new_page|continuous"},
 		{[]string{"export", "pdf", "--notes", "n1", "--page-break", ""}, "--page-break must be one of new_page|continuous"},
+		{[]string{"export", "pdf", "--notes", "n1", "--paper-size", "a6"}, "--paper-size must be one of letter|legal|a3|a4|a5|b5"},
+		{[]string{"export", "pdf", "--notes", "n1", "--paper-size", "auto"}, "--paper-size must be one of letter|legal|a3|a4|a5|b5"},
+		{[]string{"export", "pdf", "--notes", "n1", "--paper-size", ""}, "--paper-size must be one of letter|legal|a3|a4|a5|b5"},
 	} {
 		m := newAPIMock(t, map[string]mockReply{})
 		_, err := runCLI(t, m, tc.args...)

@@ -175,7 +175,7 @@ Run `harbor <command> --help` for full flags and examples on any command.
 | `harbor notes links <id>` | Outgoing links. |
 | `harbor notes backlinks <id>` | Incoming links. |
 | `harbor notes audit <id>` | Per-note change audit log. |
-| `harbor notes export <id>` | Export one note to a file under the server's name, in the current directory unless `--output` says otherwise. `--format markdown` (default; a ZIP when it has attachments, or always with `--zip`), `pdf`, `html` (one self-contained page) or `enex`. Encrypted notes can't be exported. |
+| `harbor notes export <id>` | Export one note to a file under the server's name, in the current directory unless `--output` says otherwise. `--format markdown` (default; a ZIP when it has attachments, or always with `--zip`), `pdf` (`--paper-size letter\|legal\|a3\|a4\|a5\|b5`; default: your saved paper size), `html` (one self-contained page) or `enex`. Encrypted notes can't be exported. |
 
 ### Tags
 | Command | Description |
@@ -244,14 +244,14 @@ See `harbor search --help`.
 |---|---|
 | `harbor profile get/update/change-password/…` | Manage your profile. |
 | `harbor sessions list/revoke/revoke-others/revoke-all` | Manage login sessions. |
-| `harbor settings get/set` | Account preferences. |
+| `harbor settings get/set` | Account preferences. `--paper-size auto\|letter\|legal\|a3\|a4\|a5\|b5` sets the page size of every PDF; `auto` (the default) picks Letter or A4 from your timezone. |
 | `harbor usage` | Usage against your plan's limits (notes, notebooks, tags, files, tasks; `∞` = unlimited). |
 | `harbor plan` / `harbor plan list` | Your current plan, and the plans on offer. Upgrading happens in the web app. |
 | `harbor support` | Contact Harbor support (category, subject, message, attachments). |
-| `harbor account export/exports/export-status/export-delete` | Data export: ENEX, HTML or Markdown, whole account or one notebook, or one notebook as a PDF (`--format pdf --notebook <id>`, `--page-break new_page\|continuous`), with `--wait` and `--download`. |
+| `harbor account export/exports/export-status/export-delete` | Data export: ENEX, HTML or Markdown, whole account or one notebook, or one notebook as a PDF (`--format pdf --notebook <id>`, `--page-break new_page\|continuous`, `--paper-size letter\|legal\|a3\|a4\|a5\|b5`), with `--wait` and `--download`. |
 | `harbor account clear/clear-status` | Destroy everything IN the account, keeping the account, its login and its plan. Immediate and irreversible; waits for the job to finish. |
 | `harbor account delete/cancel-delete` | Schedule (and cancel) account deletion. |
-| `harbor export pdf --notes <id1>,<id2>` | One PDF of up to 50 notes, in that order, with an outline of note titles. `--page-break new_page` (default) or `continuous`; `--output` a file, a directory, or `-`. Encrypted notes are left out and counted. |
+| `harbor export pdf --notes <id1>,<id2>` | One PDF of up to 50 notes, in that order, with an outline of note titles. `--page-break new_page` (default) or `continuous`; `--paper-size letter\|legal\|a3\|a4\|a5\|b5` (default: your saved paper size); `--output` a file, a directory, or `-`. Encrypted notes are left out and counted. |
 | `harbor import enex <file>` / `harbor export enex` | Evernote ENEX interchange. The import uploads straight to storage in chunks (any size), then waits for the import to finish. `--no-wait` returns as soon as it is queued, and asks for a completion email by itself since it is the case where the email is your only signal; `--notify-email` overrides that either way. `harbor import abort <job-id>` cancels an upload that never finished. |
 | `harbor status` | Server health (liveness, readiness, version). |
 | `harbor api-version` | Server build version. |

@@ -229,7 +229,7 @@ func TestExportNotePDFAndHTML(t *testing.T) {
 		call func(c *Client) (*http.Response, error)
 		path string
 	}{
-		{"pdf", func(c *Client) (*http.Response, error) { return c.ExportNotePDF("n1") }, "/notes/n1/export.pdf"},
+		{"pdf", func(c *Client) (*http.Response, error) { return c.ExportNotePDF("n1", "") }, "/notes/n1/export.pdf"},
 		{"html", func(c *Client) (*http.Response, error) { return c.ExportNoteHTML("n1") }, "/notes/n1/export.html"},
 	}
 	for _, tc := range cases {
@@ -264,6 +264,22 @@ func TestExportNotePDFAndHTML(t *testing.T) {
 	}
 }
 
+// TestExportNotePDFPaperSize pins that a paper size rides as the paper_size
+// query parameter, the only place the GET endpoint reads it.
+func TestExportNotePDFPaperSize(t *testing.T) {
+	var rec recordedRequest
+	srv := newTestServer(t, &rec, 200, "%PDF-1.3")
+	defer srv.Close()
+	resp, err := testClient(srv.URL).ExportNotePDF("n1", "b5")
+	if err != nil {
+		t.Fatalf("ExportNotePDF error: %v", err)
+	}
+	resp.Body.Close()
+	if rec.Method != "GET" || rec.Path != "/notes/n1/export.pdf" || rec.Query != "paper_size=b5" {
+		t.Errorf("request = %s %s?%s, want GET /notes/n1/export.pdf?paper_size=b5", rec.Method, rec.Path, rec.Query)
+	}
+}
+
 // TestExportNotePDFAndHTMLEncrypted keeps the encrypted refusal a typed API
 // error for both, so the command can turn it into one sentence.
 func TestExportNotePDFAndHTMLEncrypted(t *testing.T) {
@@ -272,7 +288,7 @@ func TestExportNotePDFAndHTMLEncrypted(t *testing.T) {
 	c := testClient(srv.URL)
 
 	for name, call := range map[string]func() (*http.Response, error){
-		"pdf":  func() (*http.Response, error) { return c.ExportNotePDF("n1") },
+		"pdf":  func() (*http.Response, error) { return c.ExportNotePDF("n1", "") },
 		"html": func() (*http.Response, error) { return c.ExportNoteHTML("n1") },
 	} {
 		resp, err := call()
