@@ -4,9 +4,11 @@
 package cmd
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/HarborMyNotes/harbor-cli/client"
 	"github.com/spf13/cobra"
 )
 
@@ -28,10 +30,22 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().Bool("editor-show-word-count", false, "")
 	c.Flags().Bool("editor-show-list-guides", false, "")
 	c.Flags().Bool("editor-hide-checked", false, "")
+	c.Flags().String("checked-color", "", "")
 	c.Flags().Bool("email-reminders", false, "")
 	c.Flags().Bool("email-product-news", false, "")
 	c.Flags().Bool("push-reminders", false, "")
 	return c
+}
+
+// mustBuildSetBody runs settingsBuildSetBody and fails the test on an error, for
+// the cases where every flag value is one the CLI accepts.
+func mustBuildSetBody(t *testing.T, cmd *cobra.Command) map[string]any {
+	t.Helper()
+	body, err := settingsBuildSetBody(cmd)
+	if err != nil {
+		t.Fatalf("settingsBuildSetBody: %v", err)
+	}
+	return body
 }
 
 // TestSettingsBuildSetBodyPartial verifies that 'set' sends ONLY the flags the
@@ -47,7 +61,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := settingsBuildSetBody(cmd)
+	body := mustBuildSetBody(t, cmd)
 
 	// Exactly two top-level keys: theme and the editor_prefs object.
 	if len(body) != 2 {
@@ -74,7 +88,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 	if len(editor) != 1 || editor["font_size"] != 16+2 {
 		t.Errorf("editor_prefs = %v, want only {font_size:18}", editor)
 	}
-	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked"} {
+	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "checked_color"} {
 		if _, ok := editor[k]; ok {
 			t.Errorf("editor_prefs.%s should be absent, got %v", k, editor)
 		}
@@ -88,7 +102,7 @@ func TestSettingsBuildSetBodyNotificationSubset(t *testing.T) {
 	if err := cmd.Flags().Set("email-product-news", "true"); err != nil {
 		t.Fatal(err)
 	}
-	body := settingsBuildSetBody(cmd)
+	body := mustBuildSetBody(t, cmd)
 
 	notif, ok := body["notification_prefs"].(map[string]any)
 	if !ok {
@@ -109,7 +123,7 @@ func TestSettingsBuildSetBodyClearDefaultNotebook(t *testing.T) {
 	if err := cmd.Flags().Set("clear-default-notebook", "true"); err != nil {
 		t.Fatal(err)
 	}
-	body := settingsBuildSetBody(cmd)
+	body := mustBuildSetBody(t, cmd)
 
 	val, present := body["default_notebook_id"]
 	if !present {
@@ -127,7 +141,7 @@ func TestSettingsBuildSetBodyAdoptDefaultNotebook(t *testing.T) {
 	if err := cmd.Flags().Set("default-notebook", "nb-1"); err != nil {
 		t.Fatal(err)
 	}
-	body := settingsBuildSetBody(cmd)
+	body := mustBuildSetBody(t, cmd)
 	if body["default_notebook_id"] != "nb-1" {
 		t.Errorf("default_notebook_id = %v, want nb-1", body["default_notebook_id"])
 	}
@@ -136,7 +150,7 @@ func TestSettingsBuildSetBodyAdoptDefaultNotebook(t *testing.T) {
 // TestSettingsBuildSetBodyEmpty verifies that passing no flags yields an empty
 // body (the command turns this into a friendly "nothing to update" error).
 func TestSettingsBuildSetBodyEmpty(t *testing.T) {
-	if body := settingsBuildSetBody(settingsTestCmd()); len(body) != 0 {
+	if body := mustBuildSetBody(t, settingsTestCmd()); len(body) != 0 {
 		t.Errorf("empty flags should yield empty body, got %v", body)
 	}
 }
@@ -308,5 +322,147 @@ func TestDisplaySettingsWithDefaultNotebook(t *testing.T) {
 	// updated_at null should render as the em dash, not "0".
 	if strings.Contains(out, "Updated") && !strings.Contains(out, "—") {
 		t.Errorf("null updated_at should render as em dash:\n%s", out)
+	}
+}
+
+// TestSettingsSetCheckedColorWireBody runs the real 'settings set' against a mock
+// API and pins the exact PUT body: only checked_color goes under editor_prefs,
+// in the lowercase spelling the server accepts.
+func TestSettingsSetCheckedColorWireBody(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"grey", []string{"--checked-color", "grey"}, `{"editor_prefs":{"checked_color":"grey"}}`},
+		{"default", []string{"--checked-color=default"}, `{"editor_prefs":{"checked_color":"default"}}`},
+		{"case and spaces are forgiven", []string{"--checked-color", " Grey "}, `{"editor_prefs":{"checked_color":"grey"}}`},
+		{"not passed sends nothing for it", []string{"--editor-hide-checked"}, `{"editor_prefs":{"hide_checked":true}}`},
+		{"sent beside another editor pref", []string{"--checked-color", "grey", "--editor-hide-checked=false"}, `{"editor_prefs":{"checked_color":"grey","hide_checked":false}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{"checked_color":"grey"}}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			if _, err := runCLI(t, m, args...); err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSettingsSetCheckedColorRefused verifies a value the server would refuse
+// fails in the CLI with the allowed list, and that no request is made — not
+// even when it sits beside a valid flag.
+func TestSettingsSetCheckedColorRefused(t *testing.T) {
+	for _, value := range []string{"gray", "blue", "", "1", "true", "null"} {
+		t.Run(value, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{})
+			_, err := runCLI(t, m, "settings", "set", "--theme", "dark", "--checked-color", value)
+			if err == nil {
+				t.Fatalf("--checked-color %q should be refused", value)
+			}
+			if !strings.Contains(err.Error(), "--checked-color must be one of default|grey") {
+				t.Errorf("error = %q, want the allowed list", err)
+			}
+			if calls := m.calls(); len(calls) != 0 {
+				t.Errorf("a refused value must not reach the server, got %v", calls)
+			}
+		})
+	}
+}
+
+// TestSettingsSetCheckedColorServerRefusal verifies that when the server refuses
+// the value anyway, its 422 message reaches the person naming the field.
+func TestSettingsSetCheckedColorServerRefusal(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.checked_color":"must be one of default, grey"},"request_id":"req_test"}}`},
+	})
+	_, err := runCLI(t, m, "settings", "set", "--checked-color", "grey")
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an *client.APIError", err)
+	}
+	errOut := captureStderr(t, func() { renderError(err) })
+	if !strings.Contains(errOut, "editor_prefs.checked_color: must be one of default, grey") {
+		t.Errorf("the server's message is missing:\n%s", errOut)
+	}
+}
+
+// TestDisplaySettingsCheckedColor verifies the "Checked box color" row shows the
+// stored value, reads a missing value as default, and sits right after "Hide
+// checked items".
+func TestDisplaySettingsCheckedColor(t *testing.T) {
+	cases := []struct {
+		name   string
+		editor string
+		want   string
+	}{
+		{"grey", `{"checked_color":"grey"}`, "grey"},
+		{"default", `{"checked_color":"default"}`, "default"},
+		{"missing reads as default", `{}`, "default"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(`{"data":{"theme":"system","editor_prefs":` + tc.editor + `}}`)
+			out := captureStdout(t, func() { displaySettings(data) })
+			lines := strings.Split(out, "\n")
+			row, hide := -1, -1
+			for i, l := range lines {
+				if strings.Contains(l, "Checked box color") {
+					row = i
+				}
+				if strings.Contains(l, "Hide checked items") {
+					hide = i
+				}
+			}
+			if row == -1 {
+				t.Fatalf("no \"Checked box color\" row:\n%s", out)
+			}
+			if hide == -1 || row != hide+1 {
+				t.Errorf("row %d should come right after \"Hide checked items\" (row %d):\n%s", row, hide, out)
+			}
+			if got := strings.Trim(strings.SplitN(lines[row], "Checked box color", 2)[1], " │"); got != tc.want {
+				t.Errorf("value = %q, want %q (row %q)", got, tc.want, lines[row])
+			}
+		})
+	}
+}
+
+// TestSettingsBareShowsSettings verifies 'harbor settings' on its own fetches
+// and shows the settings, the same as 'harbor settings get', and that a
+// mistyped subcommand is an error rather than a silent fetch.
+func TestSettingsBareShowsSettings(t *testing.T) {
+	for _, args := range [][]string{{"settings"}, {"settings", "get"}, {"prefs"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": {Status: 200, Body: `{"data":{"theme":"dark","editor_prefs":{"checked_color":"grey"}}}`},
+			})
+			out, err := runCLI(t, m, args...)
+			if err != nil {
+				t.Fatalf("%v: %v", args, err)
+			}
+			if !strings.Contains(out, "Checked box color") || !strings.Contains(out, "grey") {
+				t.Errorf("%v should show the checked box color:\n%s", args, out)
+			}
+		})
+	}
+
+	m := newAPIMock(t, map[string]mockReply{})
+	_, err := runCLI(t, m, "settings", "sett")
+	if err == nil {
+		t.Fatal("'harbor settings sett' should be an unknown command")
+	}
+	// The suggestion is what turns a typo into a one-step fix.
+	if !strings.Contains(err.Error(), "Did you mean this?") || !strings.Contains(err.Error(), "set") {
+		t.Errorf("error should suggest the right subcommand, got %q", err)
+	}
+	if calls := m.calls(); len(calls) != 0 {
+		t.Errorf("a mistyped subcommand must not fetch anything, got %v", calls)
 	}
 }
