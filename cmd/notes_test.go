@@ -1147,3 +1147,112 @@ func TestNotesUpdatePrintFooterWithOtherFlags(t *testing.T) {
 		t.Errorf("metadata body = %s", got)
 	}
 }
+
+// TestNotesListPinnedFlags covers the three pin flags on notes list and that a
+// list without them sends neither parameter, so its order is unchanged.
+func TestNotesListPinnedFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		args              []string
+		wantFirst, wantIs string
+	}{
+		{"none", nil, "", ""},
+		{"pinned-first", []string{"--pinned-first"}, "true", ""},
+		{"pinned", []string{"--pinned"}, "", "true"},
+		{"unpinned", []string{"--unpinned"}, "", "false"},
+		{"pinned=false", []string{"--pinned=false"}, "", "false"},
+		{"unpinned=false", []string{"--unpinned=false"}, "", "true"},
+		{"pinned-first with unpinned", []string{"--pinned-first", "--unpinned"}, "true", "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/notes": {Status: 200, Body: `{"data":[],"paging":{"total":0}}`},
+			})
+			if _, err := runCLI(t, m, append([]string{"notes", "list"}, tc.args...)...); err != nil {
+				t.Fatalf("notes list: %v", err)
+			}
+			q := m.queryOf(t, "GET /api/v1/notes")
+			if got := q.Get("pinned_first"); got != tc.wantFirst || q.Has("pinned_first") != (tc.wantFirst != "") {
+				t.Errorf("pinned_first = %q (present %v), want %q", got, q.Has("pinned_first"), tc.wantFirst)
+			}
+			if got := q.Get("pinned"); got != tc.wantIs || q.Has("pinned") != (tc.wantIs != "") {
+				t.Errorf("pinned = %q (present %v), want %q", got, q.Has("pinned"), tc.wantIs)
+			}
+		})
+	}
+
+	m := newAPIMock(t, map[string]mockReply{})
+	if _, err := runCLI(t, m, "notes", "list", "--pinned", "--unpinned"); err == nil {
+		t.Error("--pinned with --unpinned was accepted")
+	}
+	if len(m.calls()) != 0 {
+		t.Errorf("calls = %v, want none", m.calls())
+	}
+}
+
+// TestDisplayNotesPinnedColumn covers the PINNED column: it sits right after
+// ID, and only a pinned note says "yes".
+func TestDisplayNotesPinnedColumn(t *testing.T) {
+	out := captureStdout(t, func() {
+		displayNotes([]byte(`{"data":[
+			{"id":"n1","title":"Pinned one","pinned_at":1795999036807},
+			{"id":"n2","title":"Plain one","pinned_at":null}
+		],"paging":{"total":2}}`))
+	})
+	var header, pinnedRow, plainRow string
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.Contains(line, "TITLE"):
+			header = line
+		case strings.Contains(line, "Pinned one"):
+			pinnedRow = line
+		case strings.Contains(line, "Plain one"):
+			plainRow = line
+		}
+	}
+	if i, j := strings.Index(header, "PINNED"), strings.Index(header, "TITLE"); i < 0 || i > j || strings.Index(header, "ID") > i {
+		t.Errorf("PINNED is not between ID and TITLE: %q", header)
+	}
+	if !strings.Contains(pinnedRow, " yes ") {
+		t.Errorf("pinned row has no yes: %q", pinnedRow)
+	}
+	if strings.Contains(plainRow, "yes") {
+		t.Errorf("unpinned row says yes: %q", plainRow)
+	}
+}
+
+// TestDisplayNotePinnedLine covers the detail view's Pinned line: the pin
+// time for a pinned note, "no" otherwise.
+func TestDisplayNotePinnedLine(t *testing.T) {
+	for _, tc := range []struct{ data, want string }{
+		{`{"note":{"id":"n1","title":"T","content":"hi","pinned_at":1795999036807},"usn":3}`, epochMS(1795999036807)},
+		{`{"id":"n1","title":"T","content":"hi","pinned_at":null}`, "no"},
+		{`{"id":"n1","title":"T","content":"hi"}`, "no"},
+	} {
+		out := captureStdout(t, func() { displayNote([]byte(tc.data)) })
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "Pinned") && strings.Contains(line, " "+tc.want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no Pinned %q line for %s:\n%s", tc.want, tc.data, out)
+		}
+	}
+}
+
+// TestNotesListJSONKeepsPinnedAt covers --json on notes list: pinned_at comes
+// through on each row as the server sent it.
+func TestNotesListJSONKeepsPinnedAt(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/notes": {Status: 200, Body: `{"data":[{"id":"n1","title":"T","pinned_at":1795999036807},{"id":"n2","title":"U","pinned_at":null}],"paging":{"total":2}}`},
+	})
+	out, err := runCLI(t, m, "notes", "list", "--pinned-first", "--json")
+	if err != nil {
+		t.Fatalf("notes list --json: %v", err)
+	}
+	if !strings.Contains(out, `"pinned_at": 1795999036807`) || !strings.Contains(out, `"pinned_at": null`) {
+		t.Errorf("JSON lost pinned_at:\n%s", out)
+	}
+}

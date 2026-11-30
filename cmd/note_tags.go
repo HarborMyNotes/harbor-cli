@@ -140,7 +140,7 @@ var tagsNotesCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		printResult(data, displayNotes)
+		printResult(data, displayTagNotes)
 		return nil
 	},
 }

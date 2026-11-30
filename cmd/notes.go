@@ -22,7 +22,7 @@ import (
 var notesCmd = &cobra.Command{
 	Use:     "notes",
 	Aliases: []string{"note", "n"},
-	Short:   "Manage notes (list, get, create, update, delete, append, export)",
+	Short:   "Manage notes (list, get, create, update, delete, append, export, pin)",
 	GroupID: groupContent,
 	Long: `Create and manage notes. Bodies accept Markdown (default) or HTML via
 --format, supplied with --content, --file, or piped via --stdin — convenient
@@ -38,7 +38,9 @@ var notesListCmd = &cobra.Command{
   harbor notes list --notebook 5b1f... --order -created_at
   harbor notes list --meta --json | jq '.data[] | {id, title}'
   harbor notes list --meta-eq gallery=true --meta-has crm_id
-  harbor notes list --print-footer`,
+  harbor notes list --print-footer
+  harbor notes list --notebook 5b1f... --pinned-first
+  harbor notes list --pinned`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, creds, err := loadClientFromConfig()
 		if err != nil {
@@ -62,6 +64,16 @@ var notesListCmd = &cobra.Command{
 		}
 		if cmd.Flags().Changed("print-footer") {
 			params["print_footer"] = strconv.FormatBool(boolFlag(cmd, "print-footer"))
+		}
+		if boolFlag(cmd, "pinned-first") {
+			params["pinned_first"] = "true"
+		}
+		// --unpinned=false means the same as --pinned.
+		if cmd.Flags().Changed("pinned") {
+			params["pinned"] = strconv.FormatBool(boolFlag(cmd, "pinned"))
+		}
+		if cmd.Flags().Changed("unpinned") {
+			params["pinned"] = strconv.FormatBool(!boolFlag(cmd, "unpinned"))
 		}
 		q, err := metaFilterQuery(cmd, params)
 		if err != nil {
@@ -658,22 +670,41 @@ func extractNote(data []byte) (map[string]any, string) {
 	return root, ""
 }
 
-// displayNotes renders a note collection as a table.
+// displayNotes renders `notes list` as a table, with the PINNED column.
 func displayNotes(data []byte) {
+	renderNoteTable(data, true)
+}
+
+// displayTagNotes renders a tag's notes as a table. It has no PINNED column:
+// that list cannot put pinned notes first, and the Harbor apps show the pin
+// only in lists that can.
+func displayTagNotes(data []byte) {
+	renderNoteTable(data, false)
+}
+
+// renderNoteTable draws a note collection. PINNED, when shown, comes ahead of
+// the title and the lock, where the Harbor apps put their pin icon.
+func renderNoteTable(data []byte, withPinned bool) {
 	items := client.CollectionItems(data)
 	headers := []string{"ID", "TITLE", "NOTEBOOK", "🔒", "WORDS", "USN", "UPDATED"}
+	if withPinned {
+		headers = append([]string{"ID", "PINNED"}, headers[1:]...)
+	}
 	rows := make([][]string, 0, len(items))
 	for _, raw := range items {
 		n := parseJSON(raw)
-		rows = append(rows, []string{
-			str(n, "id"),
+		row := []string{str(n, "id")}
+		if withPinned {
+			row = append(row, pinnedMark(n))
+		}
+		rows = append(rows, append(row,
 			truncate(str(n, "title"), 40),
 			shortID(str(n, "notebook_id"), 8),
 			lockMark(boolean(n, "is_encrypted")),
 			str(n, "word_count"),
 			dim(str(n, "usn")),
 			epochMS(num(n, "updated_at")),
-		})
+		))
 	}
 	headers, rows = withMetaColumn(items, headers, rows)
 	printTable(headers, rows)
@@ -696,6 +727,7 @@ func displayNote(data []byte) {
 		{"Words", str(n, "word_count")},
 		{"USN", str(n, "usn")},
 		{"Updated", epochMS(num(n, "updated_at"))},
+		{"Pinned", pinnedDetail(n)},
 	}
 	// Show the clip/import provenance when present, mirroring the web app's
 	// source-URL chip. Only-when-non-empty keeps unclipped notes clean.
@@ -754,6 +786,10 @@ func init() {
 	notesListCmd.Flags().Bool("deleted", false, "Include trashed notes")
 	notesListCmd.Flags().Bool("meta", false, "Omit note content for lighter listings")
 	notesListCmd.Flags().Bool("print-footer", false, "Only notes with the Print footer on (--print-footer=false: only notes with it off)")
+	notesListCmd.Flags().Bool("pinned-first", false, "List pinned notes first, then the rest, each in the --order sort")
+	notesListCmd.Flags().Bool("pinned", false, "Only pinned notes (--pinned=false: only notes that are not pinned)")
+	notesListCmd.Flags().Bool("unpinned", false, "Only notes that are not pinned (--unpinned=false: only pinned notes)")
+	notesListCmd.MarkFlagsMutuallyExclusive("pinned", "unpinned")
 	addMetaFilterFlags(notesListCmd)
 
 	notesGetCmd.Flags().String("format", "markdown", "Content format to return: markdown or html")

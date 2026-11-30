@@ -37,6 +37,13 @@ func (c *Client) UpdateNote(id string, body map[string]any) ([]byte, error) {
 	return c.doPatch("/notes/"+id, body)
 }
 
+// SetNotePinned pins a note to the top of its lists (pinned true) or unpins it,
+// and returns {note, usn}. The PATCH carries only "pinned", so the server treats
+// it as a setting: updated_at stays put and no history version is made.
+func (c *Client) SetNotePinned(id string, pinned bool) ([]byte, error) {
+	return c.doPatch("/notes/"+id, map[string]any{"pinned": pinned})
+}
+
 // ConvertNoteToEncrypted turns an existing plaintext note into an encrypted one:
 // the same PATCH as UpdateNote, carrying `is_encrypted: true` plus the HRBC2
 // envelopes for title and content. It is a method of its own rather than a call

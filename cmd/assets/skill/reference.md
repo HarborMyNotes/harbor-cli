@@ -96,13 +96,15 @@ Bodies are Markdown (default) or HTML (`--format`), supplied via `--content`,
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `harbor notes list` | List notes | `--notebook`, `--tag`, `--updated-since`, `--deleted`, `--meta`, `--meta-eq`, `--meta-has`, `--print-footer`, paging |
+| `harbor notes list` | List notes | `--notebook`, `--tag`, `--updated-since`, `--deleted`, `--meta`, `--meta-eq`, `--meta-has`, `--print-footer`, `--pinned-first`, `--pinned`, `--unpinned`, paging |
 | `harbor notes get <id>` | One note | `--format markdown\|html`, `--deleted` |
 | `harbor notes create` | Create (returns `{note,usn}`) | `--title`, `--notebook`, `--content/--file/--stdin`, `--format`, `--source-url`, `--author`, `--print-footer`, `--meta`, `--meta-json` |
 | `harbor notes update <id>` | Partial update (**body is replaced** if sent) | same as create + `--notebook` (move), `--unset-meta`, `--clear-meta` |
 | `harbor notes meta <id>` | Read or change its metadata | `--set`, `--unset`, `--replace`, `--clear` |
 | `harbor notes append <id>` | Append to the END | `--content/--file/--stdin`, `--format` |
 | `harbor notes delete <id>` | Trash (or expunge) | `--permanent` |
+| `harbor notes pin <id>` | Pin to the top of its lists | — |
+| `harbor notes unpin <id>` | Unpin | — |
 | `harbor notes tag <id>` | Attach a tag (idempotent) | `--tag-name` (creates if missing) or `--tag-id` |
 | `harbor notes untag <id>` | Detach a tag | `--tag-id` (req) |
 | `harbor notes tags <id>` | List a note's tags | paging |
@@ -122,6 +124,18 @@ the bottom of each page when the note is printed from a Harbor app, and in
 turns it off. On its own it is a setting, not an edit: `updated_at` stays put
 and no history version is made. On `notes list` it filters to notes with it on
 (`=false`: off). `notes get` shows a `Print footer: on` row when it is on.
+
+`notes pin <id>` pins a note to the top of its lists and prints `Pinned to the
+top`; `notes unpin <id>` prints `Unpinned`. A pin belongs to the note, so every
+device sees it. It is a setting, not an edit: `updated_at` stays put and no
+history version is made. An encrypted note can be pinned without the passphrase.
+A note in the Trash cannot be pinned or unpinned (restore it first); it keeps its
+pin while there. Pinned notes come first only when a list asks for it:
+`notes list --pinned-first` lists pinned notes first, then the rest, each in the
+`--order` sort. `--pinned` lists only pinned notes, `--unpinned` only the others.
+The table's `PINNED` column says `yes` for a pinned note, `notes get` shows
+`Pinned:` with the time or `no`, and JSON carries `pinned_at` (epoch-ms, or
+`null` when not pinned).
 
 ---
 

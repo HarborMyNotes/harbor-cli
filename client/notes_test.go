@@ -320,3 +320,29 @@ func TestListNotesQuery(t *testing.T) {
 		t.Errorf("query = %q", rec.Query)
 	}
 }
+
+// TestSetNotePinned pins the wire shape of pin and unpin: a PATCH on the note
+// whose body is "pinned" and nothing else, so the server treats it as a setting
+// and not an edit.
+func TestSetNotePinned(t *testing.T) {
+	for _, tc := range []struct {
+		pinned bool
+		want   string
+	}{
+		{true, `{"pinned":true}`},
+		{false, `{"pinned":false}`},
+	} {
+		var rec recordedRequest
+		srv := newTestServer(t, &rec, 200, `{"note":{"id":"n1"},"usn":5}`)
+		if _, err := testClient(srv.URL).SetNotePinned("n1", tc.pinned); err != nil {
+			t.Fatalf("SetNotePinned(%v) error: %v", tc.pinned, err)
+		}
+		srv.Close()
+		if rec.Method != "PATCH" || rec.Path != "/notes/n1" {
+			t.Errorf("pinned=%v: %s %s", tc.pinned, rec.Method, rec.Path)
+		}
+		if got := string(rec.Body); got != tc.want {
+			t.Errorf("pinned=%v: body = %s, want %s", tc.pinned, got, tc.want)
+		}
+	}
+}
