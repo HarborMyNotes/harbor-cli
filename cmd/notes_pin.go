@@ -15,9 +15,10 @@ var notesPinCmd = &cobra.Command{
 	Use:   "pin <id>",
 	Short: "Pin a note to the top of its lists",
 	Args:  cobra.ExactArgs(1),
-	Long: `Pin a note to the top of its lists. A pinned note is listed first in All
-notes, its notebook, its stack and its tags, on every device. Search, the Trash,
-Recent and Shortcuts keep their own order.
+	Long: `Pin a note to the top of its lists. The pin belongs to the note, so every
+device sees it. In the Harbor apps a pinned note comes first in All notes, its
+notebook, its stack and its tags; search, the Trash, Recent and Shortcuts keep
+their own order. Here, 'harbor notes list --pinned-first' lists it first.
 
 Pinning is a setting, not an edit: the note's updated time stays the same and no
 history version is made. Pinning a note that is already pinned changes nothing.
@@ -49,8 +50,8 @@ restore it first with 'harbor trash restore <id>'.`,
 }
 
 // runNotePin does the work of pin and unpin. It reads the note first because the
-// server accepts a pin on a note in the Trash, but no Harbor app offers one there:
-// the pin would be on a note no list shows.
+// server accepts a pin on a note in the Trash, but the Harbor apps and the MCP
+// tools do not offer pinning there, so the CLI refuses it too.
 func runNotePin(id string, pinned bool) error {
 	c, creds, err := loadClientFromConfig()
 	if err != nil {

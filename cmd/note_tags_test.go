@@ -35,3 +35,22 @@ func TestDisplayNoteTagJunctionsEmpty(t *testing.T) {
 		t.Errorf("expected empty message:\n%s", out)
 	}
 }
+
+// TestTagsNotesHasNoPinnedColumn covers `harbor tags notes`: its list cannot
+// put pinned notes first, so its table leaves the PINNED column out even when
+// a row is pinned.
+func TestTagsNotesHasNoPinnedColumn(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/tags/t1/notes": {Status: 200, Body: `{"data":[{"id":"n1","title":"Pinned one","pinned_at":1795999036807}],"paging":{"total":1}}`},
+	})
+	out, err := runCLI(t, m, "tags", "notes", "t1")
+	if err != nil {
+		t.Fatalf("tags notes: %v", err)
+	}
+	if !strings.Contains(out, "Pinned one") {
+		t.Fatalf("row missing:\n%s", out)
+	}
+	if strings.Contains(out, "PINNED") || strings.Contains(out, " yes ") {
+		t.Errorf("tags notes shows the pin:\n%s", out)
+	}
+}
