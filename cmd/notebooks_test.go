@@ -358,3 +358,171 @@ func TestNotebooksBadColorFailsBeforeAnyRequest(t *testing.T) {
 		}
 	}
 }
+
+// TestNotebooksCreateSendsSort covers --sort on create, including a value that
+// starts with a dash.
+func TestNotebooksCreateSendsSort(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"POST /api/v1/notebooks": {Status: 201, Body: `{"id":"nb1","name":"Inbox","note_sort":"-created_at"}`},
+	})
+	if _, err := runCLI(t, m, "notebooks", "create", "--name", "Inbox", "--sort", "-created_at"); err != nil {
+		t.Fatalf("notebooks create: %v", err)
+	}
+	if got := m.rawBodyOf(t, "POST /api/v1/notebooks"); got != `{"name":"Inbox","note_sort":"-created_at"}` {
+		t.Errorf("body = %s", got)
+	}
+}
+
+// TestNotebooksUpdateSortOnly covers --sort as the only flag: it goes to the
+// notebook's own PATCH, and default sends "" to clear the sort.
+func TestNotebooksUpdateSortOnly(t *testing.T) {
+	for in, want := range map[string]string{
+		"-created_at": `{"note_sort":"-created_at"}`,
+		"Title":       `{"note_sort":"title"}`,
+		"default":     `{"note_sort":""}`,
+	} {
+		m := newAPIMock(t, map[string]mockReply{
+			"PATCH /api/v1/notebooks/nb1": {Status: 200, Body: `{"id":"nb1","name":"Inbox"}`},
+		})
+		if _, err := runCLI(t, m, "notebooks", "update", "nb1", "--sort", in); err != nil {
+			t.Fatalf("notebooks update --sort %s: %v", in, err)
+		}
+		if calls := strings.Join(m.calls(), ", "); calls != "PATCH /api/v1/notebooks/nb1" {
+			t.Errorf("--sort %s: calls = %s", in, calls)
+		}
+		if got := m.rawBodyOf(t, "PATCH /api/v1/notebooks/nb1"); got != want {
+			t.Errorf("--sort %s: body = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// TestNotebooksUpdateSortWithRename proves --sort rides in the same PATCH as
+// the other fields.
+func TestNotebooksUpdateSortWithRename(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"PATCH /api/v1/notebooks/nb1": {Status: 200, Body: `{"id":"nb1","name":"Inbox"}`},
+	})
+	if _, err := runCLI(t, m, "notebooks", "update", "nb1", "--name", "Inbox", "--sort=-title"); err != nil {
+		t.Fatalf("notebooks update: %v", err)
+	}
+	if got := m.rawBodyOf(t, "PATCH /api/v1/notebooks/nb1"); got != `{"name":"Inbox","note_sort":"-title"}` {
+		t.Errorf("body = %s", got)
+	}
+}
+
+// TestNotebooksWithoutSortSendNoSortKey proves neither create nor a rename
+// sends note_sort unless --sort is given, so a stored sort is kept.
+func TestNotebooksWithoutSortSendNoSortKey(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"POST /api/v1/notebooks":      {Status: 201, Body: `{"id":"nb1","name":"Work"}`},
+		"PATCH /api/v1/notebooks/nb1": {Status: 200, Body: `{"id":"nb1","name":"Renamed"}`},
+	})
+	if _, err := runCLI(t, m, "notebooks", "create", "--name", "Work", "--color", "teal"); err != nil {
+		t.Fatalf("notebooks create: %v", err)
+	}
+	if _, err := runCLI(t, m, "notebooks", "update", "nb1", "--name", "Renamed", "--color", "none"); err != nil {
+		t.Fatalf("notebooks update: %v", err)
+	}
+	if _, ok := m.bodyOf(t, "POST /api/v1/notebooks")["note_sort"]; ok {
+		t.Errorf("a create without --sort sent a note_sort key")
+	}
+	if _, ok := m.bodyOf(t, "PATCH /api/v1/notebooks/nb1")["note_sort"]; ok {
+		t.Errorf("an update without --sort sent a note_sort key")
+	}
+}
+
+// TestNotebooksBadSortFailsBeforeAnyRequest covers a value outside the six on
+// create and update, and an empty value, which must not clear the sort.
+func TestNotebooksBadSortFailsBeforeAnyRequest(t *testing.T) {
+	for _, args := range [][]string{
+		{"notebooks", "create", "--name", "Inbox", "--sort", "newest"},
+		{"notebooks", "update", "nb1", "--sort", "newest"},
+		{"notebooks", "update", "nb1", "--name", "Inbox", "--sort", "name"},
+		{"notebooks", "update", "nb1", "--sort", ""},
+	} {
+		m := newAPIMock(t, map[string]mockReply{})
+		_, err := runCLI(t, m, args...)
+		if err == nil || !strings.Contains(err.Error(), noteSortValues()) {
+			t.Errorf("%v: err = %v", args, err)
+		}
+		if calls := m.calls(); len(calls) != 0 {
+			t.Errorf("%v: a bad sort still sent %v", args, calls)
+		}
+	}
+}
+
+// TestNotebooksSortIsCheckedBeforeLogin proves a bad --sort is reported even
+// with no saved session, rather than "not logged in".
+func TestNotebooksSortIsCheckedBeforeLogin(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("HARBOR_TOKEN", "")
+	t.Setenv("HARBOR_API_URL", "http://127.0.0.1:1/api/v1")
+	for _, args := range [][]string{
+		{"notebooks", "create", "--name", "Inbox", "--sort", "newest"},
+		{"notebooks", "update", "nb1", "--sort", "newest"},
+	} {
+		resetCommandState(t)
+		prepareCommandTree()
+		rootCmd.SetArgs(args)
+		var err error
+		captureStdout(t, func() { err = rootCmd.Execute() })
+		if err == nil || !strings.Contains(err.Error(), "invalid --sort") {
+			t.Errorf("%v: err = %v, want the --sort error", args, err)
+		}
+	}
+}
+
+// TestDisplayNotebookShowsSort covers the Sort row: the Settings label for a
+// sort, and Default when the value is empty, missing (an older server) or
+// unknown.
+func TestDisplayNotebookShowsSort(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"id":"nb1","name":"Inbox","note_sort":"-created_at"}`:         "Date created (newest)",
+		`{"id":"nb1","name":"Inbox","note_sort":"title"}`:               "Title (A–Z)",
+		`{"id":"nb1","name":"Inbox","note_sort":"-title"}`:              "Title (Z–A)",
+		`{"id":"nb1","name":"Inbox","note_sort":""}`:                    "Default",
+		`{"id":"nb1","name":"Inbox"}`:                                   "Default",
+		`{"id":"nb1","name":"Inbox","note_sort":"-pinned_at"}`:          "Default",
+		`{"data":{"id":"nb1","name":"Inbox","note_sort":"updated_at"}}`: "Date updated (oldest)",
+	} {
+		out := captureStdout(t, func() { displayNotebook([]byte(body)) })
+		if !hasSortRow(out, want) {
+			t.Errorf("%s: want a Sort row reading %q:\n%s", body, want, out)
+		}
+	}
+}
+
+// hasSortRow reports whether a detail view has a Sort row whose value is want.
+// The whole row is matched, with the table's borders dropped, so the
+// default-notebook row ("Default") cannot satisfy it.
+func hasSortRow(out, want string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(strings.ReplaceAll(line, "│", " "))
+		if len(fields) > 1 && fields[0] == "Sort" && strings.Join(fields[1:], " ") == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestNotebooksShowPrintsSort covers 'notebooks show' (an alias of get): the
+// table has the Sort row, and --json passes note_sort through unchanged.
+func TestNotebooksShowPrintsSort(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/notebooks/nb1": {Status: 200, Body: `{"id":"nb1","name":"Inbox","note_sort":"-created_at"}`},
+	})
+	out, err := runCLI(t, m, "notebooks", "show", "nb1")
+	if err != nil {
+		t.Fatalf("notebooks show: %v", err)
+	}
+	if !hasSortRow(out, "Date created (newest)") {
+		t.Errorf("Sort row missing:\n%s", out)
+	}
+	out, err = runCLI(t, m, "notebooks", "show", "nb1", "--json")
+	if err != nil {
+		t.Fatalf("notebooks show --json: %v", err)
+	}
+	if !strings.Contains(out, `"note_sort": "-created_at"`) {
+		t.Errorf("--json lost note_sort:\n%s", out)
+	}
+}

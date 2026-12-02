@@ -145,11 +145,18 @@ Run `harbor <command> --help` for full flags and examples on any command.
 | Command | Description |
 |---|---|
 | `harbor notebooks list` | List notebooks (`--stack`, `--meta-eq`, `--meta-has`, `--order`, paging). |
-| `harbor notebooks get <id>` | Show one notebook. |
-| `harbor notebooks create --name …` | Create a notebook (`--stack`, `--color`, `--default-encrypt`, `--meta`). |
-| `harbor notebooks update <id>` | Update; `--color` sets or clears its color; `--make-default` promotes to default; `--meta`, `--unset-meta`, `--meta-json`, `--clear-meta` change metadata. |
+| `harbor notebooks get <id>` | Show one notebook, with its note sort (alias `show`). |
+| `harbor notebooks create --name …` | Create a notebook (`--stack`, `--color`, `--sort`, `--default-encrypt`, `--meta`). |
+| `harbor notebooks update <id>` | Update; `--color` sets or clears its color; `--sort` sets its note sort (`--sort default` clears it); `--make-default` promotes to default; `--meta`, `--unset-meta`, `--meta-json`, `--clear-meta` change metadata. |
 | `harbor notebooks meta <id>` | Read or change a notebook's metadata (`--set`, `--unset`, `--replace`, `--clear`). |
 | `harbor notebooks delete <id>` | Delete (`--notes move_to_default\|trash`). |
+
+A notebook can keep its own note sort, the same on every device. `--sort` takes
+`-updated_at`, `updated_at`, `-created_at`, `created_at`, `title` or `-title`
+(a leading `-` means newest first, or Z to A), or `default` to follow your
+account's default sort. Leave `--sort` out and the sort is kept. `notebooks get`
+shows it as a Sort row (`Date created (newest)`, `Title (A–Z)`, … or `Default`);
+`--json` shows the stored value in `note_sort` (`""` for default).
 
 ### Stacks
 | Command | Description |

@@ -10,7 +10,7 @@ description: >-
   assistant.
 ---
 
-<!-- Harbor agent skill • v1.9.6 -->
+<!-- Harbor agent skill • v1.9.7 -->
 <!-- Copyright (c) 2026 Cloudmanic Labs, LLC. All rights reserved. Date: 2026-06-22 -->
 
 # Harbor CLI — managing notes from the terminal
@@ -249,6 +249,7 @@ Every update is snapshotted — you can review or undo via `harbor history`
 harbor notebooks list --json
 harbor notebooks create --name "Work" --stack "Projects" --json     # --stack = grouping label
 harbor notebooks update "$NB_ID" --color teal --json                # --color none clears
+harbor notebooks update "$NB_ID" --sort -created_at --json          # its own note sort; --sort default clears
 harbor stacks update "Projects" --color green --json                # a stack's own color
 
 # Tags (hierarchical). Attach by NAME and the tag is created if missing — handy:
