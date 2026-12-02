@@ -56,6 +56,7 @@ var notebooksListCmd = &cobra.Command{
 // notebooksGetCmd fetches a single notebook.
 var notebooksGetCmd = &cobra.Command{
 	Use:     "get <id>",
+	Aliases: []string{"show"},
 	Short:   "Get a notebook by id",
 	Args:    cobra.ExactArgs(1),
 	Example: "  harbor notebooks get 5b1f2c9a-...",
@@ -77,10 +78,11 @@ var notebooksGetCmd = &cobra.Command{
 var notebooksCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a notebook",
-	Long:  "Create a notebook.\n\n" + metadataHelp,
+	Long:  "Create a notebook.\n\n" + notebookCreateSortHelp + "\n\n" + metadataHelp,
 	Example: `  harbor notebooks create --name "Work" --stack Projects
   harbor notebooks create --name "Secrets" --default-encrypt
   harbor notebooks create --name "Ideas" --color purple
+  harbor notebooks create --name "Inbox" --sort -created_at
   harbor notebooks create --name "Portfolio" --meta gallery=true`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// The flags are checked before the credentials so a typo answers the typo.
@@ -98,6 +100,9 @@ var notebooksCreateCmd = &cobra.Command{
 		if err := addColorIfChanged(cmd, body); err != nil {
 			return err
 		}
+		if err := addNotebookSortIfChanged(cmd, body); err != nil {
+			return err
+		}
 		if meta != nil {
 			body["metadata"] = meta.object
 		}
@@ -109,6 +114,7 @@ var notebooksCreateCmd = &cobra.Command{
 		if err != nil {
 			return mapMetadataError(mapNotebookError(err))
 		}
+		warnIfSortIgnored(body, data)
 		printResult(data, displayNotebook)
 		return nil
 	},
@@ -131,11 +137,15 @@ those writers can encrypt. So --default-encrypt is refused on the default
 notebook, and --make-default is refused on a notebook that encrypts — unless you
 turn it off in the same command, e.g. --make-default --default-encrypt=false.
 
+` + notebookUpdateSortHelp + `
+
 ` + metadataHelp,
 	Example: `  harbor notebooks update 5b1f... --name "Work — Active"
   harbor notebooks update 5b1f... --stack Archive --public=false
   harbor notebooks update 5b1f... --color teal
   harbor notebooks update 5b1f... --color none
+  harbor notebooks update 5b1f... --sort -created_at
+  harbor notebooks update 5b1f... --sort default
   harbor notebooks update 5b1f... --make-default
   harbor notebooks update 5b1f... --make-default --default-encrypt=false
   harbor notebooks update 5b1f... --meta gallery=true --unset-meta draft`,
@@ -154,6 +164,9 @@ turn it off in the same command, e.g. --make-default --default-encrypt=false.
 			body["is_default"] = true
 		}
 		if err := addColorIfChanged(cmd, body); err != nil {
+			return err
+		}
+		if err := addNotebookSortIfChanged(cmd, body); err != nil {
 			return err
 		}
 		if len(body) == 0 && meta == nil {
@@ -181,6 +194,7 @@ turn it off in the same command, e.g. --make-default --default-encrypt=false.
 		if err != nil {
 			return mapNotebookError(err)
 		}
+		warnIfSortIgnored(body, data)
 		if meta != nil {
 			data, err = writeMetaAfterUpdate(c, client.NotebookMetadataPath(args[0]), "notebook", meta, data)
 			if err != nil {
@@ -335,6 +349,7 @@ func displayNotebook(data []byte) {
 		{"ID", bold(str(nb, "id"))},
 		{"Name", str(nb, "name")},
 		{"Color", colorName(str(nb, "color"))},
+		{"Sort", noteSortLabel(str(nb, "note_sort"))},
 		{"Stack", str(nb, "stack")},
 		{"Default", defaultStar(boolean(nb, "is_default"))},
 		{"Encrypt new notes", boolMark(boolean(nb, "default_encrypt"))},
@@ -370,11 +385,13 @@ func init() {
 	notebooksCreateCmd.Flags().String("stack", "", "Stack (grouping label)")
 	notebooksCreateCmd.Flags().Bool("default-encrypt", false, "Encrypt new notes in this notebook by default")
 	addColorFlag(notebooksCreateCmd)
+	addNotebookSortFlag(notebooksCreateCmd)
 	addMetaWriteFlags(notebooksCreateCmd, createMetaFlags)
 
 	notebooksUpdateCmd.Flags().String("name", "", "New name")
 	notebooksUpdateCmd.Flags().String("stack", "", "New stack")
 	addColorFlag(notebooksUpdateCmd)
+	addNotebookSortFlag(notebooksUpdateCmd)
 	notebooksUpdateCmd.Flags().Bool("default-encrypt", false, "Encrypt new notes by default (never allowed on the default notebook)")
 	notebooksUpdateCmd.Flags().Bool("public", false, "Make the notebook public")
 	notebooksUpdateCmd.Flags().Bool("make-default", false, "Promote this notebook to the account default (refused if it encrypts by default)")

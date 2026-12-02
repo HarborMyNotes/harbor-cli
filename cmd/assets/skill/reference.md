@@ -67,14 +67,25 @@ Containers for notes; exactly one **default** notebook per account.
 | Command | What it does | Key flags |
 |---|---|---|
 | `harbor notebooks list` | List notebooks | `--stack`, `--include-deleted`, `--meta-eq`, `--meta-has`, paging |
-| `harbor notebooks get <id>` | One notebook | `--include-deleted` |
-| `harbor notebooks create` | Create | `--name` (req), `--stack`, `--color`, `--default-encrypt`, `--meta`, `--meta-json` |
-| `harbor notebooks update <id>` | Partial update | `--name`, `--stack`, `--color`, `--public`, `--make-default`, `--default-encrypt`, `--meta`, `--meta-json`, `--unset-meta`, `--clear-meta` |
+| `harbor notebooks get <id>` | One notebook (alias `show`) | `--include-deleted` |
+| `harbor notebooks create` | Create | `--name` (req), `--stack`, `--color`, `--sort`, `--default-encrypt`, `--meta`, `--meta-json` |
+| `harbor notebooks update <id>` | Partial update | `--name`, `--stack`, `--color`, `--sort`, `--public`, `--make-default`, `--default-encrypt`, `--meta`, `--meta-json`, `--unset-meta`, `--clear-meta` |
 | `harbor notebooks meta <id>` | Read or change its metadata | `--set`, `--unset`, `--replace`, `--clear` |
 | `harbor notebooks delete <id>` | Tombstone | `--notes move_to_default\|trash` |
 
 `--make-default` promotes a notebook (the prior default is demoted; you can't
 "un-default" directly — promote another). The default notebook can't be deleted.
+
+**A notebook's own note sort** (`note_sort`) is the order its notes list in, on
+every device. `--sort` takes `-updated_at`, `updated_at`, `-created_at`,
+`created_at`, `title` or `-title` (a leading `-` = newest first, or Z to A), or
+`default` to follow the account's default sort (stored as `""`). Leave it out and
+the sort is kept. Any other value is refused before a request is sent.
+
+```bash
+harbor notebooks update <id> --sort -created_at   # an Inbox: newest note first
+harbor notebooks update <id> --sort default       # back to the account default
+```
 
 **The default notebook can never be encrypt-by-default.** Forwarded email,
 imports, and notes created with no notebook all land in the default, and none of

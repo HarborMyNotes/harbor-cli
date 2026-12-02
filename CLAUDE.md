@@ -96,6 +96,8 @@ cmd/                    cobra command tree — ONE FILE PER DOMAIN
   input.go              body input (--content/--file/--stdin) + flexible time parsing
   papersize.go          the PDF paper sizes: --paper-size checks and labels, shared by
                         settings and the three PDF commands
+  colors.go             the shared --color palette for tags, notebooks and stacks
+  notesort.go           a notebook's note sort: --sort checks and the Sort row labels
   auth.go               login, logout, whoami, auth refresh, public recovery flows
   notebooks.go          notes.go  tags.go  note_tags.go  sync.go  files.go  search.go
   history.go  trash.go  templates.go  shortcuts.go  reminders.go  insights.go
