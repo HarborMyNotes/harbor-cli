@@ -4,7 +4,9 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -917,5 +919,197 @@ func TestCanonicalUUID(t *testing.T) {
 		if got, ok := canonicalUUID(in); ok {
 			t.Errorf("canonicalUUID(%q) = %q, true; want rejected", in, got)
 		}
+	}
+}
+
+// taskWithNote decodes a task fixture for the NOTE cell tests. noteJSON is
+// spliced in raw, so "" leaves the key out (an older server) and "null" sends
+// it empty.
+func taskWithNote(t *testing.T, noteID, noteJSON string) map[string]any {
+	t.Helper()
+	raw := fmt.Sprintf(`{"id":"t1","title":"X","note_id":%q`, noteID)
+	if noteJSON != "" {
+		raw += `,"note":` + noteJSON
+	}
+	m := parseJSON([]byte(raw + "}"))
+	if m == nil {
+		t.Fatalf("bad fixture: %s", raw)
+	}
+	return m
+}
+
+// fakeEnvelope is shaped like an HRBC2 ciphertext title; none of the tests
+// below may ever see it printed.
+const fakeEnvelope = "HRBC2.AAAAAAAAAAAAAAAA.c2VjcmV0LWNpcGhlcnRleHQtYnl0ZXM"
+
+// TestTaskNoteMarkRules pins every NOTE-cell rule: title, trim, Untitled, the
+// 30-character cut, Trash, encrypted (flag or envelope-shaped title), and the
+// short note id whenever there is no note object to name.
+func TestTaskNoteMarkRules(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	long := strings.Repeat("abcdefghij", 4)
+	thirty := strings.Repeat("x", 30)
+	cases := []struct {
+		name, noteID, note, want string
+	}{
+		{"older server keeps the short id", "9c2e1111-3333", ``, "9c2e1111…"},
+		{"older server standalone", "", ``, "·"},
+		{"standalone", "", `null`, "·"},
+		{"note not found keeps the short id", "9c2e1111-3333", `null`, "9c2e1111…"},
+		{"malformed note keeps the short id", "9c2e1111-3333", `"oops"`, "9c2e1111…"},
+		{"title", "n1", `{"title":"Kitchen remodel","is_encrypted":false,"notebook_id":"nb1","trashed":false}`, "Kitchen remodel"},
+		{"title is trimmed", "n1", `{"title":"  Kitchen remodel  "}`, "Kitchen remodel"},
+		{"blank title", "n1", `{"title":""}`, "Untitled"},
+		{"spaces-only title", "n1", `{"title":"   "}`, "Untitled"},
+		{"byte order mark only", "n1", `{"title":"\ufeff "}`, "Untitled"},
+		{"missing title", "n1", `{}`, "Untitled"},
+		{"newlines flatten", "n1", `{"title":"Line one\r\nLine two"}`, "Line one Line two"},
+		{"30 characters fit", "n1", `{"title":"` + thirty + `"}`, thirty},
+		{"long title is cut to 30", "n1", `{"title":"` + long + `"}`, long[:29] + "…"},
+		{"in Trash", "n1", `{"title":"Kitchen remodel","trashed":true}`, "Kitchen remodel (in Trash)"},
+		{"Trash survives the cut", "n1", `{"title":"` + long + `","trashed":true}`, long[:29] + "… (in Trash)"},
+		{"untitled in Trash", "n1", `{"title":" ","trashed":true}`, "Untitled (in Trash)"},
+		{"encrypted flag", "n1", `{"title":"` + fakeEnvelope + `","is_encrypted":true}`, "Encrypted note"},
+		{"encrypted flag, odd title", "n1", `{"title":"not-an-envelope","is_encrypted":true}`, "Encrypted note"},
+		{"envelope title without the flag", "n1", `{"title":"` + fakeEnvelope + `","is_encrypted":false}`, "Encrypted note"},
+		{"padded envelope title", "n1", `{"title":"  ` + fakeEnvelope + `"}`, "Encrypted note"},
+		{"encrypted in Trash", "n1", `{"title":"` + fakeEnvelope + `","is_encrypted":true,"trashed":true}`, "Encrypted note (in Trash)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := taskNoteMark(taskWithNote(t, tc.noteID, tc.note)); got != tc.want {
+				t.Errorf("taskNoteMark = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestTaskNoteDetailRules pins the detail view's Note row: the same words as
+// the list plus the full note id, the whole title uncut, and the bare note id
+// whenever there is no note object to name.
+func TestTaskNoteDetailRules(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	long := strings.Repeat("abcdefghij", 4)
+	cases := []struct {
+		name, noteID, note, want string
+	}{
+		{"older server keeps the id", "9c2e1111-3333", ``, "9c2e1111-3333"},
+		{"older server standalone", "", ``, "(standalone)"},
+		{"standalone", "", `null`, "(standalone)"},
+		{"note not found keeps the id", "9c2e1111-3333", `null`, "9c2e1111-3333"},
+		{"title", "9c2e1111-3333", `{"title":" Kitchen remodel "}`, "Kitchen remodel (9c2e1111-3333)"},
+		{"long title is not cut", "n1", `{"title":"` + long + `"}`, long + " (n1)"},
+		{"newlines stay on one row", "n1", `{"title":"Line one\nLine two","trashed":true}`, "Line one Line two (in Trash) (n1)"},
+		{"blank title", "n1", `{"title":""}`, "Untitled (n1)"},
+		{"in Trash", "n1", `{"title":"Kitchen remodel","trashed":true}`, "Kitchen remodel (in Trash) (n1)"},
+		{"encrypted", "n1", `{"title":"` + fakeEnvelope + `","is_encrypted":true}`, "Encrypted note (n1)"},
+		{"envelope title without the flag", "n1", `{"title":"` + fakeEnvelope + `"}`, "Encrypted note (n1)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := taskNoteDetail(taskWithNote(t, tc.noteID, tc.note)); got != tc.want {
+				t.Errorf("taskNoteDetail = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDisplayTasksNeverPrintsCiphertext renders an encrypted note's task
+// through the real list and detail views and checks the ciphertext title is
+// nowhere in the output, with color on or off.
+func TestDisplayTasksNeverPrintsCiphertext(t *testing.T) {
+	task := `{"id":"t1","title":"Change the keypad code","note_id":"n1","usn":1,` +
+		`"note":{"title":"` + fakeEnvelope + `","is_encrypted":true,"notebook_id":"nb1","trashed":false}}`
+	t.Cleanup(func() { colorReady = false })
+	for _, color := range []bool{false, true} {
+		// captureStdout turns color off, so the colored pass turns it back on
+		// inside the captured function.
+		render := func(fn func()) string {
+			return captureStdout(t, func() {
+				if color {
+					t.Setenv("CLICOLOR_FORCE", "1")
+					noColorFlag, colorReady = false, false
+				}
+				fn()
+			})
+		}
+		list := render(func() { displayTasks([]byte(`{"data":[` + task + `],"paging":{}}`)) })
+		detail := render(func() { displayTask([]byte(`{"task":` + task + `,"usn":1}`)) })
+		if color && !strings.Contains(list, "\x1b[") {
+			t.Fatalf("the colored pass printed no color:\n%s", list)
+		}
+		for name, out := range map[string]string{"list": list, "detail": detail} {
+			if strings.Contains(out, "HRBC2") || strings.Contains(out, "c2VjcmV0") {
+				t.Errorf("%s view printed ciphertext:\n%s", name, out)
+			}
+			if !strings.Contains(out, "Encrypted note") {
+				t.Errorf("%s view should say Encrypted note:\n%s", name, out)
+			}
+		}
+	}
+}
+
+// TestTasksListShowsNoteTitle runs `harbor tasks list` against a server that
+// sends `note`, so the title reaches the NOTE column end to end.
+func TestTasksListShowsNoteTitle(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/tasks": {Status: 200, Body: `{"data":[` +
+			`{"id":"t1","title":"Buy tiles","note_id":"n1","usn":1,"note":{"title":"Kitchen remodel","is_encrypted":false,"notebook_id":"nb1","trashed":true}},` +
+			`{"id":"t2","title":"Pay the invoice","note_id":"","usn":2,"note":null}` +
+			`],"paging":{}}`},
+	})
+	out, err := runCLI(t, m, "tasks", "list")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if !strings.Contains(out, "Kitchen remodel (in Trash)") {
+		t.Errorf("NOTE column should show the note title:\n%s", out)
+	}
+	if strings.Contains(out, "n1") {
+		t.Errorf("NOTE column should show the title, not the note id:\n%s", out)
+	}
+}
+
+// TestTasksJSONPassesNoteThrough checks --json prints the server's `note`
+// object exactly as sent, ciphertext title included, on both list and get.
+func TestTasksJSONPassesNoteThrough(t *testing.T) {
+	note := `{"title":"` + fakeEnvelope + `","is_encrypted":true,"notebook_id":"nb1","trashed":false}`
+	task := `{"id":"` + canonicalTaskID + `","title":"X","note_id":"n1","usn":7,"note":` + note + `}`
+	var want any
+	if err := json.Unmarshal([]byte(note), &want); err != nil {
+		t.Fatal(err)
+	}
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/tasks":                    {Status: 200, Body: `{"data":[` + task + `],"paging":{}}`},
+		"GET /api/v1/tasks/" + canonicalTaskID: {Status: 200, Body: `{"task":` + task + `,"usn":7}`},
+	})
+
+	out, err := runCLI(t, m, "tasks", "list", "--json")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	var list struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil || len(list.Data) != 1 {
+		t.Fatalf("list --json is not the collection (%v):\n%s", err, out)
+	}
+	if got := list.Data[0]["note"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("list note = %v, want %v", got, want)
+	}
+
+	out, err = runCLI(t, m, "tasks", "get", canonicalTaskID, "--json")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	var got struct {
+		Task map[string]any `json:"task"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("get --json did not parse (%v):\n%s", err, out)
+	}
+	if !reflect.DeepEqual(got.Task["note"], want) {
+		t.Errorf("get note = %v, want %v", got.Task["note"], want)
 	}
 }

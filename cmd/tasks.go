@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/HarborMyNotes/harbor-cli/client"
+	"github.com/HarborMyNotes/harbor-cli/crypto"
 	"github.com/jedib0t/go-pretty/v6/text"
 	"github.com/spf13/cobra"
 )
@@ -544,7 +546,7 @@ func mapTaskError(err error) error {
 // ===========================================================================
 
 // displayTasks renders a task collection as a table: completion marker, title,
-// due date, priority, flag, and whether the task belongs to a note.
+// due date, priority, flag, and the title of the note the task lives in.
 func displayTasks(data []byte) {
 	items := client.CollectionItems(data)
 	headers := []string{"ID", "✓", "TITLE", "DUE", "PRIORITY", "⚑", "NOTE", "USN"}
@@ -558,7 +560,7 @@ func displayTasks(data []byte) {
 			taskDue(t),
 			taskPriority(str(t, "priority")),
 			taskFlagMark(boolean(t, "flag")),
-			taskNoteMark(str(t, "note_id")),
+			taskNoteMark(t),
 			dim(str(t, "usn")),
 		})
 	}
@@ -590,7 +592,7 @@ func displayTask(data []byte) {
 		{"Priority", taskPriority(str(t, "priority"))},
 		{"Flagged", boolMark(boolean(t, "flag"))},
 		{"Position", str(t, "position")},
-		{"Note", taskNoteDetail(str(t, "note_id"))},
+		{"Note", taskNoteDetail(t)},
 		{"USN", bold(str(t, "usn"))},
 		{"Updated", epochMS(num(t, "updated_at"))},
 		{"Created", epochMS(num(t, "created_at"))},
@@ -721,22 +723,91 @@ func taskFlagMark(flagged bool) string {
 	return dim("·")
 }
 
-// taskNoteMark renders the owning-note cell of the list table: a shortened note
-// id for a task that lives in a note, a dim dot for a standalone one.
-func taskNoteMark(noteID string) string {
-	if noteID == "" {
+// taskNoteTitleWidth is the most characters of a note's title the list table
+// shows, so one long title cannot widen every row.
+const taskNoteTitleWidth = 30
+
+// taskNoteMark renders the NOTE cell of the list table: the title of the note
+// the task lives in. With no note object to name it (an older server, or a note
+// the server could not find), the cell keeps the short note id, so the row
+// never reads as standalone when it is not; a standalone task gets a dim dot.
+func taskNoteMark(t map[string]any) string {
+	noteID := str(t, "note_id")
+	ref := nested(t, "note")
+	switch {
+	case ref == nil && noteID != "":
+		return dim(shortID(noteID, 8))
+	case ref == nil:
 		return dim("·")
 	}
-	return dim(shortID(noteID, 8))
+	return taskNoteText(ref, taskNoteTitleWidth)
 }
 
-// taskNoteDetail renders the owning note for the detail view, spelling out that
-// a task with no note is standalone.
-func taskNoteDetail(noteID string) string {
-	if noteID == "" {
+// taskNoteDetail renders the Note row of the detail view: the note's title and
+// its full id. With no note object to name it, the row is the bare note id, or
+// "(standalone)" for a task with no note.
+func taskNoteDetail(t map[string]any) string {
+	noteID := str(t, "note_id")
+	ref := nested(t, "note")
+	switch {
+	case ref == nil && noteID == "":
 		return dim("(standalone)")
+	case ref == nil:
+		return noteID
 	}
-	return noteID
+	label := taskNoteText(ref, 0)
+	if noteID == "" {
+		return label
+	}
+	return label + " " + dim("("+noteID+")")
+}
+
+// taskNoteText names a task's note and adds " (in Trash)" when the note is in
+// Trash. The suffix goes on after the title is cut, so a long title never hides
+// it. maxRunes of 0 keeps the whole title.
+func taskNoteText(ref map[string]any, maxRunes int) string {
+	name := taskNoteName(ref, maxRunes)
+	if boolean(ref, "trashed") {
+		name += dim(" (in Trash)")
+	}
+	return name
+}
+
+// taskNoteName returns the words for a task's note: "Encrypted note" for an
+// encrypted one, because its title is ciphertext; "Untitled" for a blank title;
+// otherwise the title on one line, cut to maxRunes when maxRunes > 0. The two
+// placeholders are dim, so they do not read as a note really called that.
+func taskNoteName(ref map[string]any, maxRunes int) string {
+	if taskNoteIsEncrypted(ref) {
+		return dim("Encrypted note")
+	}
+	title := taskNoteTitle(ref)
+	if title == "" {
+		return dim("Untitled")
+	}
+	if maxRunes > 0 {
+		return truncate(title, maxRunes)
+	}
+	return title
+}
+
+// taskNoteTitle returns the note's title on one line, with spaces and a byte
+// order mark trimmed from both ends, so a blank-looking title counts as blank.
+func taskNoteTitle(ref map[string]any) string {
+	title := strings.ReplaceAll(strings.ReplaceAll(str(ref, "title"), "\r", ""), "\n", " ")
+	return strings.TrimFunc(title, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\uFEFF'
+	})
+}
+
+// taskNoteIsEncrypted reports whether a note's title must not be printed: the
+// server flags it encrypted, or the title starts like an HRBC2 envelope. The
+// title check means ciphertext stays hidden even if the flag is missing.
+func taskNoteIsEncrypted(ref map[string]any) bool {
+	if boolean(ref, "is_encrypted") {
+		return true
+	}
+	return strings.HasPrefix(taskNoteTitle(ref), crypto.EnvelopeVersion+".")
 }
 
 func init() {
