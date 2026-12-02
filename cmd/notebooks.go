@@ -78,7 +78,7 @@ var notebooksGetCmd = &cobra.Command{
 var notebooksCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a notebook",
-	Long:  "Create a notebook.\n\n" + notebookSortHelp + "\n\n" + metadataHelp,
+	Long:  "Create a notebook.\n\n" + notebookCreateSortHelp + "\n\n" + metadataHelp,
 	Example: `  harbor notebooks create --name "Work" --stack Projects
   harbor notebooks create --name "Secrets" --default-encrypt
   harbor notebooks create --name "Ideas" --color purple
@@ -114,6 +114,7 @@ var notebooksCreateCmd = &cobra.Command{
 		if err != nil {
 			return mapMetadataError(mapNotebookError(err))
 		}
+		warnIfSortIgnored(body, data)
 		printResult(data, displayNotebook)
 		return nil
 	},
@@ -136,7 +137,7 @@ those writers can encrypt. So --default-encrypt is refused on the default
 notebook, and --make-default is refused on a notebook that encrypts — unless you
 turn it off in the same command, e.g. --make-default --default-encrypt=false.
 
-` + notebookSortHelp + `
+` + notebookUpdateSortHelp + `
 
 ` + metadataHelp,
 	Example: `  harbor notebooks update 5b1f... --name "Work — Active"
@@ -193,6 +194,7 @@ turn it off in the same command, e.g. --make-default --default-encrypt=false.
 		if err != nil {
 			return mapNotebookError(err)
 		}
+		warnIfSortIgnored(body, data)
 		if meta != nil {
 			data, err = writeMetaAfterUpdate(c, client.NotebookMetadataPath(args[0]), "notebook", meta, data)
 			if err != nil {

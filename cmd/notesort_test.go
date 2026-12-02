@@ -102,10 +102,11 @@ func TestNoteSortLabel(t *testing.T) {
 func TestNotebookSortFlagHelp(t *testing.T) {
 	for _, c := range []struct {
 		name    string
+		help    string
 		example string
 	}{
-		{"create", "--sort -created_at"},
-		{"update", "harbor notebooks update 5b1f... --sort -created_at"},
+		{"create", notebookCreateSortHelp, "--sort -created_at"},
+		{"update", notebookUpdateSortHelp, "harbor notebooks update 5b1f... --sort -created_at"},
 	} {
 		cmd, _, err := notebooksCmd.Find([]string{c.name})
 		if err != nil {
@@ -118,7 +119,7 @@ func TestNotebookSortFlagHelp(t *testing.T) {
 		if !strings.Contains(flag.Usage, noteSortValues()) || !strings.Contains(flag.Usage, "default") {
 			t.Errorf("notebooks %s --sort usage = %q", c.name, flag.Usage)
 		}
-		if !strings.Contains(cmd.Long, notebookSortHelp) {
+		if !strings.Contains(cmd.Long, c.help) {
 			t.Errorf("notebooks %s long help is missing the --sort paragraph", c.name)
 		}
 		if !strings.Contains(cmd.Example, c.example) {

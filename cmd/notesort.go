@@ -5,8 +5,10 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
+	"github.com/HarborMyNotes/harbor-cli/client"
 	"github.com/spf13/cobra"
 )
 
@@ -35,13 +37,28 @@ const noteSortDefault = "default"
 // noteSortDefaultLabel is how a notebook with no sort of its own reads.
 const noteSortDefaultLabel = "Default"
 
-// notebookSortHelp is the --sort paragraph in the long help of notebooks create
-// and update.
-const notebookSortHelp = `--sort sets the order of the notes in this notebook, on every device:
+// notebookCreateSortHelp is the --sort paragraph in the long help of notebooks
+// create. It names 'harbor notes list --order' because the CLI's own list does
+// not follow a notebook's sort.
+const notebookCreateSortHelp = `--sort gives the notebook its own note sort, the same on every device:
+-updated_at, updated_at, -created_at, created_at, title or -title. A leading -
+means newest first for a date, and Z to A for the title. Leave --sort out (or
+pass default) and the notebook follows your account's default sort ('harbor
+settings set --default-sort'). The Harbor apps list the notebook's notes in this
+order; 'harbor notes list' still takes --order.`
+
+// notebookUpdateSortHelp is the --sort paragraph in the long help of notebooks
+// update.
+const notebookUpdateSortHelp = `--sort sets the notebook's own note sort, the same on every device:
 -updated_at, updated_at, -created_at, created_at, title or -title. A leading -
 means newest first for a date, and Z to A for the title. default puts the
 notebook back on your account's default sort ('harbor settings set
---default-sort'). Leave --sort out and the sort is kept.`
+--default-sort'). Leave --sort out and the sort is kept. The Harbor apps list
+the notebook's notes in this order; 'harbor notes list' still takes --order.`
+
+// noteSortIgnoredWarning is printed when the server saved the notebook but not
+// its sort.
+const noteSortIgnoredWarning = "⚠ this Harbor server does not support a notebook's own sort yet, so --sort was not saved"
 
 // noteSortValues lists the six values, comma-separated, for help text and
 // error messages.
@@ -102,4 +119,21 @@ func addNotebookSortIfChanged(cmd *cobra.Command, body map[string]any) error {
 	}
 	body["note_sort"] = sort
 	return nil
+}
+
+// warnIfSortIgnored prints a warning on stderr when --sort was sent but the
+// reply has no note_sort. A server without the field ignores keys it does not
+// know and answers success, so the reply is the only sign the sort was dropped.
+func warnIfSortIgnored(body map[string]any, reply []byte) {
+	if _, sent := body["note_sort"]; !sent {
+		return
+	}
+	nb := parseJSON(client.UnwrapData(reply))
+	if nb == nil {
+		return
+	}
+	if _, ok := nb["note_sort"]; ok {
+		return
+	}
+	fmt.Fprintln(os.Stderr, dim(noteSortIgnoredWarning))
 }

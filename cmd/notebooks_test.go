@@ -526,3 +526,50 @@ func TestNotebooksShowPrintsSort(t *testing.T) {
 		t.Errorf("--json lost note_sort:\n%s", out)
 	}
 }
+
+// TestNotebooksCreateSortDefault proves create --sort default sends "", the
+// server's spelling of "follow the account's default sort".
+func TestNotebooksCreateSortDefault(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"POST /api/v1/notebooks": {Status: 201, Body: `{"id":"nb1","name":"Inbox","note_sort":""}`},
+	})
+	if _, err := runCLI(t, m, "notebooks", "create", "--name", "Inbox", "--sort", "default"); err != nil {
+		t.Fatalf("notebooks create: %v", err)
+	}
+	if got := m.rawBodyOf(t, "POST /api/v1/notebooks"); got != `{"name":"Inbox","note_sort":""}` {
+		t.Errorf("body = %s", got)
+	}
+}
+
+// TestNotebooksWarnWhenTheServerDropsTheSort covers a server without
+// note_sort: it answers success and leaves the field out, so the CLI warns on
+// stderr. A reply that carries the field, or a command without --sort, gets no
+// warning.
+func TestNotebooksWarnWhenTheServerDropsTheSort(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply string
+		args  []string
+		warn  bool
+	}{
+		{"create, old server", `{"id":"nb1","name":"Inbox"}`, []string{"notebooks", "create", "--name", "Inbox", "--sort", "title"}, true},
+		{"update, old server", `{"id":"nb1","name":"Inbox"}`, []string{"notebooks", "update", "nb1", "--sort", "default"}, true},
+		{"update, wrapped reply, old server", `{"data":{"id":"nb1","name":"Inbox"}}`, []string{"notebooks", "update", "nb1", "--sort", "title", "--json"}, true},
+		{"update, new server", `{"id":"nb1","name":"Inbox","note_sort":""}`, []string{"notebooks", "update", "nb1", "--sort", "default"}, false},
+		{"create, new server", `{"id":"nb1","name":"Inbox","note_sort":"title"}`, []string{"notebooks", "create", "--name", "Inbox", "--sort", "title"}, false},
+		{"rename, old server", `{"id":"nb1","name":"Inbox"}`, []string{"notebooks", "update", "nb1", "--name", "Inbox"}, false},
+	} {
+		m := newAPIMock(t, map[string]mockReply{
+			"POST /api/v1/notebooks":      {Status: 201, Body: tc.reply},
+			"PATCH /api/v1/notebooks/nb1": {Status: 200, Body: tc.reply},
+		})
+		var err error
+		stderr := captureStderr(t, func() { _, err = runCLI(t, m, tc.args...) })
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := strings.Contains(stderr, noteSortIgnoredWarning); got != tc.warn {
+			t.Errorf("%s: warned = %v, want %v (stderr %q)", tc.name, got, tc.warn, stderr)
+		}
+	}
+}
