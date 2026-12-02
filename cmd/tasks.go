@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/HarborMyNotes/harbor-cli/client"
 	"github.com/HarborMyNotes/harbor-cli/crypto"
@@ -727,55 +728,38 @@ func taskFlagMark(flagged bool) string {
 const taskNoteTitleWidth = 30
 
 // taskNoteMark renders the NOTE cell of the list table: the title of the note
-// the task lives in, or a dim dot for a standalone task. A server too old to
-// send the `note` object gets the shortened note id it always got.
+// the task lives in. With no note object to name it (an older server, or a note
+// the server could not find), the cell keeps the short note id, so the row
+// never reads as standalone when it is not; a standalone task gets a dim dot.
 func taskNoteMark(t map[string]any) string {
 	noteID := str(t, "note_id")
-	ref, present := taskNoteRef(t)
+	ref := nested(t, "note")
 	switch {
-	case !present && noteID != "":
+	case ref == nil && noteID != "":
 		return dim(shortID(noteID, 8))
 	case ref == nil:
-		// Standalone, or a note the server no longer has: there is no note to
-		// name, so the row reads as standalone, as it does on the web.
 		return dim("·")
 	}
 	return taskNoteText(ref, taskNoteTitleWidth)
 }
 
 // taskNoteDetail renders the Note row of the detail view: the note's title and
-// its full id, or "(standalone)" for a task with no note. A server too old to
-// send the `note` object gets the bare note id it always got.
+// its full id. With no note object to name it, the row is the bare note id, or
+// "(standalone)" for a task with no note.
 func taskNoteDetail(t map[string]any) string {
 	noteID := str(t, "note_id")
-	ref, present := taskNoteRef(t)
+	ref := nested(t, "note")
 	switch {
-	case noteID == "" && ref == nil:
+	case ref == nil && noteID == "":
 		return dim("(standalone)")
-	case !present:
-		return noteID
 	case ref == nil:
-		// The detail view keeps the id, so a task whose note is gone can still
-		// be traced.
-		return dim("Not found") + " " + dim("("+noteID+")")
+		return noteID
 	}
 	label := taskNoteText(ref, 0)
 	if noteID == "" {
 		return label
 	}
 	return label + " " + dim("("+noteID+")")
-}
-
-// taskNoteRef returns the read-only `note` object the server attaches to a
-// task. present is false only when the key is missing, which means an older
-// server; a null or malformed value is present with a nil object.
-func taskNoteRef(t map[string]any) (ref map[string]any, present bool) {
-	val, ok := t["note"]
-	if !ok {
-		return nil, false
-	}
-	ref, _ = val.(map[string]any)
-	return ref, true
 }
 
 // taskNoteText names a task's note and adds " (in Trash)" when the note is in
@@ -791,13 +775,13 @@ func taskNoteText(ref map[string]any, maxRunes int) string {
 
 // taskNoteName returns the words for a task's note: "Encrypted note" for an
 // encrypted one, because its title is ciphertext; "Untitled" for a blank title;
-// otherwise the trimmed title, cut to maxRunes when maxRunes > 0. The two
+// otherwise the title on one line, cut to maxRunes when maxRunes > 0. The two
 // placeholders are dim, so they do not read as a note really called that.
 func taskNoteName(ref map[string]any, maxRunes int) string {
 	if taskNoteIsEncrypted(ref) {
 		return dim("Encrypted note")
 	}
-	title := strings.TrimSpace(str(ref, "title"))
+	title := taskNoteTitle(ref)
 	if title == "" {
 		return dim("Untitled")
 	}
@@ -807,6 +791,15 @@ func taskNoteName(ref map[string]any, maxRunes int) string {
 	return title
 }
 
+// taskNoteTitle returns the note's title on one line, with spaces and a byte
+// order mark trimmed from both ends, so a blank-looking title counts as blank.
+func taskNoteTitle(ref map[string]any) string {
+	title := strings.ReplaceAll(strings.ReplaceAll(str(ref, "title"), "\r", ""), "\n", " ")
+	return strings.TrimFunc(title, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\uFEFF'
+	})
+}
+
 // taskNoteIsEncrypted reports whether a note's title must not be printed: the
 // server flags it encrypted, or the title starts like an HRBC2 envelope. The
 // title check means ciphertext stays hidden even if the flag is missing.
@@ -814,7 +807,7 @@ func taskNoteIsEncrypted(ref map[string]any) bool {
 	if boolean(ref, "is_encrypted") {
 		return true
 	}
-	return strings.HasPrefix(strings.TrimSpace(str(ref, "title")), crypto.EnvelopeVersion+".")
+	return strings.HasPrefix(taskNoteTitle(ref), crypto.EnvelopeVersion+".")
 }
 
 func init() {

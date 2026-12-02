@@ -943,8 +943,8 @@ func taskWithNote(t *testing.T, noteID, noteJSON string) map[string]any {
 const fakeEnvelope = "HRBC2.AAAAAAAAAAAAAAAA.c2VjcmV0LWNpcGhlcnRleHQtYnl0ZXM"
 
 // TestTaskNoteMarkRules pins every NOTE-cell rule: title, trim, Untitled, the
-// 30-character cut, Trash, encrypted (flag or envelope-shaped title), null,
-// and the short-id fallback for a server that sends no `note` key.
+// 30-character cut, Trash, encrypted (flag or envelope-shaped title), and the
+// short note id whenever there is no note object to name.
 func TestTaskNoteMarkRules(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	long := strings.Repeat("abcdefghij", 4)
@@ -955,13 +955,15 @@ func TestTaskNoteMarkRules(t *testing.T) {
 		{"older server keeps the short id", "9c2e1111-3333", ``, "9c2e1111…"},
 		{"older server standalone", "", ``, "·"},
 		{"standalone", "", `null`, "·"},
-		{"note not found", "n1", `null`, "·"},
-		{"malformed note", "n1", `"oops"`, "·"},
+		{"note not found keeps the short id", "9c2e1111-3333", `null`, "9c2e1111…"},
+		{"malformed note keeps the short id", "9c2e1111-3333", `"oops"`, "9c2e1111…"},
 		{"title", "n1", `{"title":"Kitchen remodel","is_encrypted":false,"notebook_id":"nb1","trashed":false}`, "Kitchen remodel"},
 		{"title is trimmed", "n1", `{"title":"  Kitchen remodel  "}`, "Kitchen remodel"},
 		{"blank title", "n1", `{"title":""}`, "Untitled"},
 		{"spaces-only title", "n1", `{"title":"   "}`, "Untitled"},
+		{"byte order mark only", "n1", `{"title":"\ufeff "}`, "Untitled"},
 		{"missing title", "n1", `{}`, "Untitled"},
+		{"newlines flatten", "n1", `{"title":"Line one\r\nLine two"}`, "Line one Line two"},
 		{"30 characters fit", "n1", `{"title":"` + thirty + `"}`, thirty},
 		{"long title is cut to 30", "n1", `{"title":"` + long + `"}`, long[:29] + "…"},
 		{"in Trash", "n1", `{"title":"Kitchen remodel","trashed":true}`, "Kitchen remodel (in Trash)"},
@@ -983,8 +985,8 @@ func TestTaskNoteMarkRules(t *testing.T) {
 }
 
 // TestTaskNoteDetailRules pins the detail view's Note row: the same words as
-// the list plus the full note id, the whole title uncut, and today's output
-// for a server that sends no `note` key.
+// the list plus the full note id, the whole title uncut, and the bare note id
+// whenever there is no note object to name.
 func TestTaskNoteDetailRules(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	long := strings.Repeat("abcdefghij", 4)
@@ -994,9 +996,10 @@ func TestTaskNoteDetailRules(t *testing.T) {
 		{"older server keeps the id", "9c2e1111-3333", ``, "9c2e1111-3333"},
 		{"older server standalone", "", ``, "(standalone)"},
 		{"standalone", "", `null`, "(standalone)"},
-		{"note not found", "9c2e1111-3333", `null`, "Not found (9c2e1111-3333)"},
+		{"note not found keeps the id", "9c2e1111-3333", `null`, "9c2e1111-3333"},
 		{"title", "9c2e1111-3333", `{"title":" Kitchen remodel "}`, "Kitchen remodel (9c2e1111-3333)"},
 		{"long title is not cut", "n1", `{"title":"` + long + `"}`, long + " (n1)"},
+		{"newlines stay on one row", "n1", `{"title":"Line one\nLine two","trashed":true}`, "Line one Line two (in Trash) (n1)"},
 		{"blank title", "n1", `{"title":""}`, "Untitled (n1)"},
 		{"in Trash", "n1", `{"title":"Kitchen remodel","trashed":true}`, "Kitchen remodel (in Trash) (n1)"},
 		{"encrypted", "n1", `{"title":"` + fakeEnvelope + `","is_encrypted":true}`, "Encrypted note (n1)"},
@@ -1017,10 +1020,24 @@ func TestTaskNoteDetailRules(t *testing.T) {
 func TestDisplayTasksNeverPrintsCiphertext(t *testing.T) {
 	task := `{"id":"t1","title":"Change the keypad code","note_id":"n1","usn":1,` +
 		`"note":{"title":"` + fakeEnvelope + `","is_encrypted":true,"notebook_id":"nb1","trashed":false}}`
-	for _, color := range []string{"", "1"} {
-		t.Setenv("CLICOLOR_FORCE", color)
-		list := captureStdout(t, func() { displayTasks([]byte(`{"data":[` + task + `],"paging":{}}`)) })
-		detail := captureStdout(t, func() { displayTask([]byte(`{"task":` + task + `,"usn":1}`)) })
+	t.Cleanup(func() { colorReady = false })
+	for _, color := range []bool{false, true} {
+		// captureStdout turns color off, so the colored pass turns it back on
+		// inside the captured function.
+		render := func(fn func()) string {
+			return captureStdout(t, func() {
+				if color {
+					t.Setenv("CLICOLOR_FORCE", "1")
+					noColorFlag, colorReady = false, false
+				}
+				fn()
+			})
+		}
+		list := render(func() { displayTasks([]byte(`{"data":[` + task + `],"paging":{}}`)) })
+		detail := render(func() { displayTask([]byte(`{"task":` + task + `,"usn":1}`)) })
+		if color && !strings.Contains(list, "\x1b[") {
+			t.Fatalf("the colored pass printed no color:\n%s", list)
+		}
 		for name, out := range map[string]string{"list": list, "detail": detail} {
 			if strings.Contains(out, "HRBC2") || strings.Contains(out, "c2VjcmV0") {
 				t.Errorf("%s view printed ciphertext:\n%s", name, out)

@@ -311,8 +311,10 @@ years`, or an RRULE (`FREQ=WEEKLY;BYDAY=FR`).
 **The note a task lives in.** In `--json`, each task carries a read-only `note`
 object: `{title, is_encrypted, notebook_id, trashed}`. It is `null` for a
 standalone task or a note that is gone, and missing on an older server. For an
-encrypted note, `title` is ciphertext: never show it to the user. The table's
-NOTE column shows the title, "Untitled", "Encrypted note", and " (in Trash)".
+encrypted note, `title` is ciphertext: never show it to the user. Treat the note
+as encrypted when `is_encrypted` is true **or** `title` starts with `HRBC2.`. The
+table's NOTE column shows the title, "Untitled", "Encrypted note", and
+" (in Trash)".
 
 **`done` on a recurring task does not close it** — the task rolls forward to its
 next occurrence and stays open. The CLI says which happened.
