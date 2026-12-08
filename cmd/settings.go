@@ -81,6 +81,9 @@ The default notebook is handled three ways:
 default (Harbor's accent color) or grey. Print, exports and shared pages always use the
 default.
 
+--note-date picks which date notes show in the apps: updated (the date a note was
+last changed, the default) or created. The CLI's own date columns do not change.
+
 --paper-size sets the page size of every PDF Harbor makes: letter, legal, a3, a4,
 a5 or b5. auto (Automatic, the default) picks Letter or A4 from your timezone;
 'harbor settings get' shows which, as "Automatic (A4)".
@@ -93,6 +96,7 @@ The security-email preference cannot be disabled, so there is no flag for it.`,
   harbor settings set --editor-show-list-guides=false
   harbor settings set --editor-hide-checked
   harbor settings set --checked-color grey
+  harbor settings set --note-date created
   harbor settings set --paper-size a4
   harbor settings set --paper-size auto
   harbor settings set --default-notebook 5b1f2c9a-... --default-sort title
@@ -179,6 +183,13 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 		}
 		editor["checked_color"] = color
 	}
+	if cmd.Flags().Changed("note-date") {
+		date, err := settingsNoteDate(stringFlag(cmd, "note-date"))
+		if err != nil {
+			return nil, err
+		}
+		editor["note_date"] = date
+	}
 	if len(editor) > 0 {
 		body["editor_prefs"] = editor
 	}
@@ -201,6 +212,23 @@ func settingsCheckedColor(value string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("--checked-color must be one of %s", strings.Join(settingsCheckedColors, "|"))
+}
+
+// settingsNoteDates are the values the server accepts for
+// editor_prefs.note_date; it answers anything else with a 422.
+var settingsNoteDates = []string{"updated", "created"}
+
+// settingsNoteDate checks a --note-date value before any request, so a typo
+// fails with the allowed list. Case and outer spaces are forgiven because the
+// server only takes the lowercase spelling.
+func settingsNoteDate(value string) (string, error) {
+	date := strings.ToLower(strings.TrimSpace(value))
+	for _, valid := range settingsNoteDates {
+		if date == valid {
+			return date, nil
+		}
+	}
+	return "", fmt.Errorf("--note-date must be one of %s", strings.Join(settingsNoteDates, "|"))
 }
 
 // ===========================================================================
@@ -248,6 +276,7 @@ func displaySettings(data []byte) {
 			[2]string{"  Show list guide lines", boolMark(boolean(e, "show_list_guides"))},
 			[2]string{"  Hide checked items", boolMark(boolean(e, "hide_checked"))},
 			[2]string{"  Checked box color", settingsCheckedColorLabel(e)},
+			[2]string{"  Note date", settingsNoteDateLabel(e)},
 		)
 	}
 
@@ -263,6 +292,16 @@ func settingsCheckedColorLabel(editor map[string]any) string {
 		return color
 	}
 	return "default"
+}
+
+// settingsNoteDateLabel renders editor_prefs.note_date as the server sent it.
+// A missing value reads as "updated", because that is what the server means by
+// it.
+func settingsNoteDateLabel(editor map[string]any) string {
+	if date := str(editor, "note_date"); date != "" {
+		return date
+	}
+	return "updated"
 }
 
 // settingsDefaultNotebook renders the default notebook id, or a dim placeholder
@@ -293,6 +332,7 @@ func init() {
 	settingsSetCmd.Flags().Bool("editor-show-list-guides", false, "Show list guide lines beside nested list items")
 	settingsSetCmd.Flags().Bool("editor-hide-checked", false, "Hide ticked checklist items in the note editor")
 	settingsSetCmd.Flags().String("checked-color", "", "Color of a ticked checklist box: default or grey")
+	settingsSetCmd.Flags().String("note-date", "", "Date notes show in the apps: updated or created")
 
 	// set — notification preferences (email_security is omitted on purpose).
 	settingsSetCmd.Flags().Bool("email-reminders", false, "Email me about reminders")

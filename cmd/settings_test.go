@@ -32,6 +32,7 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().Bool("editor-show-list-guides", false, "")
 	c.Flags().Bool("editor-hide-checked", false, "")
 	c.Flags().String("checked-color", "", "")
+	c.Flags().String("note-date", "", "")
 	c.Flags().Bool("email-reminders", false, "")
 	c.Flags().Bool("email-product-news", false, "")
 	c.Flags().Bool("push-reminders", false, "")
@@ -89,7 +90,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 	if len(editor) != 1 || editor["font_size"] != 16+2 {
 		t.Errorf("editor_prefs = %v, want only {font_size:18}", editor)
 	}
-	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "checked_color"} {
+	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "checked_color", "note_date"} {
 		if _, ok := editor[k]; ok {
 			t.Errorf("editor_prefs.%s should be absent, got %v", k, editor)
 		}
@@ -430,6 +431,117 @@ func TestDisplaySettingsCheckedColor(t *testing.T) {
 			}
 			if got := strings.Trim(strings.SplitN(lines[row], "Checked box color", 2)[1], " │"); got != tc.want {
 				t.Errorf("value = %q, want %q (row %q)", got, tc.want, lines[row])
+			}
+		})
+	}
+}
+
+// TestSettingsSetNoteDateWireBody runs the real 'settings set' against a mock
+// API and pins the exact PUT body: only note_date goes under editor_prefs, in
+// the lowercase spelling the server accepts, and the reply shows the new row.
+func TestSettingsSetNoteDateWireBody(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"created", []string{"--note-date", "created"}, `{"editor_prefs":{"note_date":"created"}}`},
+		{"updated", []string{"--note-date=updated"}, `{"editor_prefs":{"note_date":"updated"}}`},
+		{"case and spaces are forgiven", []string{"--note-date", " Created "}, `{"editor_prefs":{"note_date":"created"}}`},
+		{"not passed sends nothing for it", []string{"--checked-color", "grey"}, `{"editor_prefs":{"checked_color":"grey"}}`},
+		{"sent beside another editor pref", []string{"--note-date", "created", "--editor-hide-checked=false"}, `{"editor_prefs":{"hide_checked":false,"note_date":"created"}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{"note_date":"created"}}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			out, err := runCLI(t, m, args...)
+			if err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+			if got := settingsRowValue(t, out, "Note date"); got != "created" {
+				t.Errorf("Note date row = %q, want created:\n%s", got, out)
+			}
+		})
+	}
+}
+
+// TestSettingsSetNoteDateRefused verifies a value the server would refuse fails
+// in the CLI with the allowed list, and that no request is made — not even when
+// it sits beside a valid flag.
+func TestSettingsSetNoteDateRefused(t *testing.T) {
+	for _, value := range []string{"foo", "modified", "updated_at", "", "1", "null"} {
+		t.Run(value, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{})
+			_, err := runCLI(t, m, "settings", "set", "--theme", "dark", "--note-date", value)
+			if err == nil {
+				t.Fatalf("--note-date %q should be refused", value)
+			}
+			if !strings.Contains(err.Error(), "--note-date must be one of updated|created") {
+				t.Errorf("error = %q, want the allowed list", err)
+			}
+			if calls := m.calls(); len(calls) != 0 {
+				t.Errorf("a refused value must not reach the server, got %v", calls)
+			}
+		})
+	}
+}
+
+// TestSettingsSetNoteDateServerRefusal verifies that when the server refuses the
+// value anyway, its 422 message reaches the person naming the field.
+func TestSettingsSetNoteDateServerRefusal(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.note_date":"must be one of updated, created"},"request_id":"req_test"}}`},
+	})
+	_, err := runCLI(t, m, "settings", "set", "--note-date", "created")
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an *client.APIError", err)
+	}
+	errOut := captureStderr(t, func() { renderError(err) })
+	if !strings.Contains(errOut, "editor_prefs.note_date: must be one of updated, created") {
+		t.Errorf("the server's message is missing:\n%s", errOut)
+	}
+}
+
+// TestDisplaySettingsNoteDate verifies the "Note date" row shows the value the
+// server sends, reads a missing value as updated, and sits right after "Checked
+// box color" in the Editor block.
+func TestDisplaySettingsNoteDate(t *testing.T) {
+	cases := []struct {
+		name   string
+		editor string
+		want   string
+	}{
+		{"created", `{"note_date":"created"}`, "created"},
+		{"updated", `{"note_date":"updated"}`, "updated"},
+		{"missing reads as updated", `{}`, "updated"},
+		{"a value a newer server stored is shown as sent", `{"note_date":"opened"}`, "opened"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(`{"data":{"theme":"system","editor_prefs":` + tc.editor + `}}`)
+			out := captureStdout(t, func() { displaySettings(data) })
+			if got := settingsRowValue(t, out, "Note date"); got != tc.want {
+				t.Errorf("value = %q, want %q:\n%s", got, tc.want, out)
+			}
+			lines := strings.Split(out, "\n")
+			row, color := -1, -1
+			for i, l := range lines {
+				if strings.Contains(l, "Note date") {
+					row = i
+				}
+				if strings.Contains(l, "Checked box color") {
+					color = i
+				}
+			}
+			if color == -1 || row != color+1 {
+				t.Errorf("row %d should come right after \"Checked box color\" (row %d):\n%s", row, color, out)
 			}
 		})
 	}

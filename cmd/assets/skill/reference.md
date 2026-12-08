@@ -563,7 +563,9 @@ Account preferences (NOT synced; last-write-wins). `set` is a partial update.
 items in the note editor; they stay in the note, and `notes get` and exports
 still return them), `--checked-color default\|grey` (the color of a ticked
 checklist box in your own notes: `default` is Harbor's accent color; print,
-exports and shared pages always use the default), `--paper-size
+exports and shared pages always use the default), `--note-date
+updated\|created` (which date notes show in the apps: `updated`, the default, or
+`created`; the CLI's own date columns do not change), `--paper-size
 auto\|letter\|legal\|a3\|a4\|a5\|b5` (the page size of every PDF Harbor makes;
 `auto`, the default, is Letter or A4 from the account's timezone — `settings get`
 shows it as `Automatic (A4)`; printing is not affected). Turn a switch off with
