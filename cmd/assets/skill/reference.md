@@ -561,7 +561,9 @@ Account preferences (NOT synced; last-write-wins). `set` is a partial update.
 `--editor-autosave`, `--editor-spellcheck`, `--editor-show-word-count`,
 `--editor-show-list-guides`, `--editor-hide-checked` (hide ticked checklist
 items in the note editor; they stay in the note, and `notes get` and exports
-still return them), `--checked-color default\|grey` (the color of a ticked
+still return them), `--editor-inline-tags` (the "Tag with #" setting, on by
+default: typing `#` in a note in the apps opens the tag list and a closing `#`
+makes a tag; `=false` turns both off, and existing tags stay), `--checked-color default\|grey` (the color of a ticked
 checklist box in your own notes: `default` is Harbor's accent color; print,
 exports and shared pages always use the default), `--note-date
 updated\|created` (which date notes show in the apps: `updated`, the default, or
