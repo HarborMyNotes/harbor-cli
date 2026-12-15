@@ -82,7 +82,8 @@ default (Harbor's accent color) or grey. Print, exports and shared pages always 
 default.
 
 --editor-inline-tags turns the "Tag with #" setting on (the default) or off. When it
-is off, typing # in a note in the apps no longer opens the tag list.
+is off, typing # in a note in the apps no longer opens the tag list, and a closing #
+no longer makes a tag. Tags already in your notes stay.
 
 --note-date picks which date notes show in the apps: updated (the date a note was
 last changed, the default) or created. The CLI's own date columns do not change.
