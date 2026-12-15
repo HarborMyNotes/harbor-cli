@@ -31,6 +31,7 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().Bool("editor-show-word-count", false, "")
 	c.Flags().Bool("editor-show-list-guides", false, "")
 	c.Flags().Bool("editor-hide-checked", false, "")
+	c.Flags().Bool("editor-inline-tags", false, "")
 	c.Flags().String("checked-color", "", "")
 	c.Flags().String("note-date", "", "")
 	c.Flags().Bool("email-reminders", false, "")
@@ -90,7 +91,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 	if len(editor) != 1 || editor["font_size"] != 16+2 {
 		t.Errorf("editor_prefs = %v, want only {font_size:18}", editor)
 	}
-	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "checked_color", "note_date"} {
+	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "inline_tags", "checked_color", "note_date"} {
 		if _, ok := editor[k]; ok {
 			t.Errorf("editor_prefs.%s should be absent, got %v", k, editor)
 		}
@@ -510,8 +511,8 @@ func TestSettingsSetNoteDateServerRefusal(t *testing.T) {
 }
 
 // TestDisplaySettingsNoteDate verifies the "Note date" row shows the value the
-// server sends, reads a missing value as updated, and sits right after "Checked
-// box color" in the Editor block.
+// server sends, reads a missing value as updated, and sits right after "Tag
+// with #" in the Editor block.
 func TestDisplaySettingsNoteDate(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -531,9 +532,96 @@ func TestDisplaySettingsNoteDate(t *testing.T) {
 				t.Errorf("value = %q, want %q:\n%s", got, tc.want, out)
 			}
 			lines := strings.Split(out, "\n")
-			row, color := -1, -1
+			row, tags := -1, -1
 			for i, l := range lines {
 				if strings.Contains(l, "Note date") {
+					row = i
+				}
+				if strings.Contains(l, "Tag with #") {
+					tags = i
+				}
+			}
+			if tags == -1 || row != tags+1 {
+				t.Errorf("row %d should come right after \"Tag with #\" (row %d):\n%s", row, tags, out)
+			}
+		})
+	}
+}
+
+// TestSettingsSetInlineTagsWireBody runs the real 'settings set' against a mock
+// API and pins the exact PUT body. The server refuses anything but a JSON
+// boolean for this key, so the body must carry true/false, never a string.
+func TestSettingsSetInlineTagsWireBody(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"=false turns it off", []string{"--editor-inline-tags=false"}, `{"editor_prefs":{"inline_tags":false}}`},
+		{"=true turns it back on", []string{"--editor-inline-tags=true"}, `{"editor_prefs":{"inline_tags":true}}`},
+		{"bare flag turns it on", []string{"--editor-inline-tags"}, `{"editor_prefs":{"inline_tags":true}}`},
+		{"not passed sends nothing for it", []string{"--theme", "dark"}, `{"theme":"dark"}`},
+		{"other editor pref leaves it out", []string{"--editor-hide-checked"}, `{"editor_prefs":{"hide_checked":true}}`},
+		{"sent beside another editor pref", []string{"--editor-inline-tags=false", "--editor-hide-checked=false"}, `{"editor_prefs":{"hide_checked":false,"inline_tags":false}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{}}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			if _, err := runCLI(t, m, args...); err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSettingsSetInlineTagsServerRefusal verifies the server's 422 for a bad
+// inline_tags value reaches the user with the key and its message.
+func TestSettingsSetInlineTagsServerRefusal(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.inline_tags":"must be true or false"},"request_id":"req_test"}}`},
+	})
+	_, err := runCLI(t, m, "settings", "set", "--editor-inline-tags=false")
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an *client.APIError", err)
+	}
+	errOut := captureStderr(t, func() { renderError(err) })
+	if !strings.Contains(errOut, "editor_prefs.inline_tags: must be true or false") {
+		t.Errorf("the server's message is missing:\n%s", errOut)
+	}
+}
+
+// TestDisplaySettingsInlineTags verifies the "Tag with #" row follows the
+// stored value, reads a missing (or non-boolean) value as on, and sits right
+// after "Checked box color".
+func TestDisplaySettingsInlineTags(t *testing.T) {
+	cases := []struct {
+		name   string
+		editor string
+		mark   string
+	}{
+		{"on", `{"inline_tags":true}`, "✓"},
+		{"off", `{"inline_tags":false}`, "·"},
+		{"missing reads as on", `{}`, "✓"},
+		{"null reads as on", `{"inline_tags":null}`, "✓"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(`{"data":{"theme":"system","editor_prefs":` + tc.editor + `}}`)
+			out := captureStdout(t, func() { displaySettings(data) })
+			if got := settingsRowValue(t, out, "Tag with #"); !strings.Contains(got, tc.mark) {
+				t.Errorf("value = %q, want mark %q:\n%s", got, tc.mark, out)
+			}
+			lines := strings.Split(out, "\n")
+			row, color := -1, -1
+			for i, l := range lines {
+				if strings.Contains(l, "Tag with #") {
 					row = i
 				}
 				if strings.Contains(l, "Checked box color") {
