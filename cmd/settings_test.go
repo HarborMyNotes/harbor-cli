@@ -690,7 +690,7 @@ func TestSettingsSetOfflineIconsServerRefusal(t *testing.T) {
 // stored value, reads a missing (older server) or non-boolean value as off, and
 // sits in the top-level group right after "Paper size".
 func TestDisplaySettingsOfflineIcons(t *testing.T) {
-	const label = "Offline icons on shortcuts and stacks"
+	const label = "Show offline icons on shortcuts and stacks"
 	cases := []struct {
 		name  string
 		field string

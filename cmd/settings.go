@@ -13,8 +13,8 @@ import (
 )
 
 // settingsCmd is the parent for account-level user preferences (theme, default
-// notebook, sort, locale, timezone, paper size, notification and editor
-// preferences). Run on its own it shows them, like 'harbor settings get'.
+// notebook, sort, locale, timezone, paper size, offline icons, notification and
+// editor preferences). Run on its own it shows them, like 'harbor settings get'.
 var settingsCmd = &cobra.Command{
 	Use:     "settings",
 	Aliases: []string{"prefs", "preferences"},
@@ -26,7 +26,8 @@ var settingsCmd = &cobra.Command{
 Run 'harbor settings' on its own to see them (the same as 'harbor settings get').
 
 Settings cover your theme, default notebook, default note sort, locale, timezone,
-paper size, notification preferences, and editor preferences. They are account
+paper size, offline icons on shortcuts and stacks, notification preferences, and
+editor preferences. They are account
 metadata (not note data) and are NOT part of the sync stream — last write wins
 across devices.
 
@@ -262,7 +263,7 @@ func displaySettings(data []byte) {
 		{"Locale", str(s, "locale")},
 		{"Timezone", str(s, "timezone")},
 		{"Paper size", paperSizeSettingLabel(str(s, "paper_size"), str(s, "paper_size_auto"))},
-		{"Offline icons on shortcuts and stacks", boolMark(boolean(s, "offline_icons_on_shortcuts_and_stacks"))},
+		{"Show offline icons on shortcuts and stacks", boolMark(boolean(s, "offline_icons_on_shortcuts_and_stacks"))},
 	}
 
 	// Notification preferences (nested).
