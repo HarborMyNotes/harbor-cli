@@ -13,8 +13,8 @@ import (
 )
 
 // settingsCmd is the parent for account-level user preferences (theme, default
-// notebook, sort, locale, timezone, paper size, notification and editor
-// preferences). Run on its own it shows them, like 'harbor settings get'.
+// notebook, sort, locale, timezone, paper size, offline icons, notification and
+// editor preferences). Run on its own it shows them, like 'harbor settings get'.
 var settingsCmd = &cobra.Command{
 	Use:     "settings",
 	Aliases: []string{"prefs", "preferences"},
@@ -26,7 +26,8 @@ var settingsCmd = &cobra.Command{
 Run 'harbor settings' on its own to see them (the same as 'harbor settings get').
 
 Settings cover your theme, default notebook, default note sort, locale, timezone,
-paper size, notification preferences, and editor preferences. They are account
+paper size, offline icons on shortcuts and stacks, notification preferences, and
+editor preferences. They are account
 metadata (not note data) and are NOT part of the sync stream — last write wins
 across devices.
 
@@ -94,6 +95,9 @@ a5 or b5. auto (Automatic, the default) picks Letter or A4 from your timezone;
 Printing is not affected. A single PDF can use another size with its own
 --paper-size flag.
 
+--offline-icons-on-shortcuts-and-stacks adds the offline icon to Shortcuts and
+folded stacks in the apps' sidebars. It is off by default.
+
 The security-email preference cannot be disabled, so there is no flag for it.`,
 	Example: `  harbor settings set --theme dark
   harbor settings set --editor-font-size 18 --editor-show-word-count
@@ -104,6 +108,7 @@ The security-email preference cannot be disabled, so there is no flag for it.`,
   harbor settings set --note-date created
   harbor settings set --paper-size a4
   harbor settings set --paper-size auto
+  harbor settings set --offline-icons-on-shortcuts-and-stacks=true
   harbor settings set --default-notebook 5b1f2c9a-... --default-sort title
   harbor settings set --clear-default-notebook --email-product-news=false`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -150,6 +155,7 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 		}
 		body["paper_size"] = size
 	}
+	addBoolIfChanged(cmd, body, "offline-icons-on-shortcuts-and-stacks", "offline_icons_on_shortcuts_and_stacks")
 
 	// default_notebook_id is nullable: --default-notebook adopts an id while
 	// --clear-default-notebook sends an explicit JSON null. They are mutually
@@ -257,6 +263,7 @@ func displaySettings(data []byte) {
 		{"Locale", str(s, "locale")},
 		{"Timezone", str(s, "timezone")},
 		{"Paper size", paperSizeSettingLabel(str(s, "paper_size"), str(s, "paper_size_auto"))},
+		{"Show offline icons on shortcuts and stacks", boolMark(boolean(s, "offline_icons_on_shortcuts_and_stacks"))},
 	}
 
 	// Notification preferences (nested).
@@ -338,6 +345,7 @@ func init() {
 	settingsSetCmd.Flags().String("locale", "", "Locale as a BCP-47 tag (e.g. en-US)")
 	settingsSetCmd.Flags().String("timezone", "", "IANA timezone (e.g. America/New_York)")
 	settingsSetCmd.Flags().String("paper-size", "", "Page size of every PDF: auto, letter, legal, a3, a4, a5, or b5")
+	settingsSetCmd.Flags().Bool("offline-icons-on-shortcuts-and-stacks", false, "Show offline icons on Shortcuts and folded stacks in the apps; =false turns it off")
 
 	// set — editor preferences.
 	settingsSetCmd.Flags().Int("editor-font-size", 0, "Editor font size (10–32)")

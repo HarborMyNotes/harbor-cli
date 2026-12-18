@@ -252,7 +252,7 @@ See `harbor search --help`.
 |---|---|
 | `harbor profile get/update/change-password/…` | Manage your profile. |
 | `harbor sessions list/revoke/revoke-others/revoke-all` | Manage login sessions. |
-| `harbor settings get/set` | Account preferences. `--paper-size auto\|letter\|legal\|a3\|a4\|a5\|b5` sets the page size of every PDF; `auto` (the default) picks Letter or A4 from your timezone. |
+| `harbor settings get/set` | Account preferences. `--paper-size auto\|letter\|legal\|a3\|a4\|a5\|b5` sets the page size of every PDF; `auto` (the default) picks Letter or A4 from your timezone. `--offline-icons-on-shortcuts-and-stacks` adds the offline icon to Shortcuts and folded stacks in the apps (off by default). |
 | `harbor usage` | Usage against your plan's limits (notes, notebooks, tags, files, tasks; `∞` = unlimited). |
 | `harbor plan` / `harbor plan list` | Your current plan, and the plans on offer. Upgrading happens in the web app. |
 | `harbor support` | Contact Harbor support (category, subject, message, attachments). |

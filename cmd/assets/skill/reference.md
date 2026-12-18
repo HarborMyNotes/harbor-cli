@@ -570,7 +570,9 @@ updated\|created` (which date notes show in the apps: `updated`, the default, or
 `created`; the CLI's own date columns do not change), `--paper-size
 auto\|letter\|legal\|a3\|a4\|a5\|b5` (the page size of every PDF Harbor makes;
 `auto`, the default, is Letter or A4 from the account's timezone — `settings get`
-shows it as `Automatic (A4)`; printing is not affected). Turn a switch off with
+shows it as `Automatic (A4)`; printing is not affected),
+`--offline-icons-on-shortcuts-and-stacks` (adds the offline icon to Shortcuts
+and folded stacks in the apps' sidebars; off by default). Turn a switch off with
 `=false` (e.g. `--editor-show-list-guides=false`).
 
 ---
