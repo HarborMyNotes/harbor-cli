@@ -24,6 +24,7 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().String("locale", "", "")
 	c.Flags().String("timezone", "", "")
 	c.Flags().String("paper-size", "", "")
+	c.Flags().Bool("offline-icons-on-shortcuts-and-stacks", false, "")
 	c.Flags().Int("editor-font-size", 0, "")
 	c.Flags().String("editor-font-family", "", "")
 	c.Flags().Bool("editor-spellcheck", false, "")
@@ -78,7 +79,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 		t.Errorf("notification_prefs should be absent, body = %v", body)
 	}
 	// Untouched scalars must be absent too.
-	for _, k := range []string{"locale", "timezone", "default_sort", "default_notebook_id", "paper_size"} {
+	for _, k := range []string{"locale", "timezone", "default_sort", "default_notebook_id", "paper_size", "offline_icons_on_shortcuts_and_stacks"} {
 		if _, ok := body[k]; ok {
 			t.Errorf("%s should be absent, body = %v", k, body)
 		}
@@ -630,6 +631,95 @@ func TestDisplaySettingsInlineTags(t *testing.T) {
 			}
 			if color == -1 || row != color+1 {
 				t.Errorf("row %d should come right after \"Checked box color\" (row %d):\n%s", row, color, out)
+			}
+		})
+	}
+}
+
+// TestSettingsSetOfflineIconsWireBody runs the real 'settings set' against a
+// mock API and pins the exact PUT body: the key is top level, a JSON boolean,
+// and is sent only when the flag is passed.
+func TestSettingsSetOfflineIconsWireBody(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"=true turns it on", []string{"--offline-icons-on-shortcuts-and-stacks=true"}, `{"offline_icons_on_shortcuts_and_stacks":true}`},
+		{"=false turns it off", []string{"--offline-icons-on-shortcuts-and-stacks=false"}, `{"offline_icons_on_shortcuts_and_stacks":false}`},
+		{"bare flag turns it on", []string{"--offline-icons-on-shortcuts-and-stacks"}, `{"offline_icons_on_shortcuts_and_stacks":true}`},
+		{"not passed sends nothing for it", []string{"--theme", "dark"}, `{"theme":"dark"}`},
+		{"an editor pref leaves it out", []string{"--editor-hide-checked"}, `{"editor_prefs":{"hide_checked":true}}`},
+		{"sent beside another setting", []string{"--offline-icons-on-shortcuts-and-stacks", "--theme", "dark"}, `{"offline_icons_on_shortcuts_and_stacks":true,"theme":"dark"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"theme":"dark"}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			if _, err := runCLI(t, m, args...); err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSettingsSetOfflineIconsServerRefusal verifies the server's 422 for a bad
+// offline_icons_on_shortcuts_and_stacks value reaches the user with the key and
+// its message.
+func TestSettingsSetOfflineIconsServerRefusal(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"offline_icons_on_shortcuts_and_stacks":"must be true or false"},"request_id":"req_test"}}`},
+	})
+	_, err := runCLI(t, m, "settings", "set", "--offline-icons-on-shortcuts-and-stacks")
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an *client.APIError", err)
+	}
+	errOut := captureStderr(t, func() { renderError(err) })
+	if !strings.Contains(errOut, "offline_icons_on_shortcuts_and_stacks: must be true or false") {
+		t.Errorf("the server's message is missing:\n%s", errOut)
+	}
+}
+
+// TestDisplaySettingsOfflineIcons verifies the offline-icons row follows the
+// stored value, reads a missing (older server) or non-boolean value as off, and
+// sits in the top-level group right after "Paper size".
+func TestDisplaySettingsOfflineIcons(t *testing.T) {
+	const label = "Offline icons on shortcuts and stacks"
+	cases := []struct {
+		name  string
+		field string
+		mark  string
+	}{
+		{"on", `,"offline_icons_on_shortcuts_and_stacks":true`, "✓"},
+		{"off", `,"offline_icons_on_shortcuts_and_stacks":false`, "·"},
+		{"missing reads as off", ``, "·"},
+		{"null reads as off", `,"offline_icons_on_shortcuts_and_stacks":null`, "·"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(`{"data":{"theme":"system","paper_size":"a4","editor_prefs":{}` + tc.field + `}}`)
+			out := captureStdout(t, func() { displaySettings(data) })
+			if got := settingsRowValue(t, out, label); !strings.Contains(got, tc.mark) {
+				t.Errorf("value = %q, want mark %q:\n%s", got, tc.mark, out)
+			}
+			lines := strings.Split(out, "\n")
+			row, paper := -1, -1
+			for i, l := range lines {
+				if strings.Contains(l, label) {
+					row = i
+				}
+				if strings.Contains(l, "Paper size") {
+					paper = i
+				}
+			}
+			if paper == -1 || row != paper+1 {
+				t.Errorf("row %d should come right after \"Paper size\" (row %d):\n%s", row, paper, out)
 			}
 		})
 	}
