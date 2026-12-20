@@ -296,7 +296,7 @@ func displaySettings(data []byte) {
 			[2]string{"  Hide checked items", boolMark(boolean(e, "hide_checked"))},
 			[2]string{"  Checked box color", settingsCheckedColorLabel(e)},
 			[2]string{"  Tag with #", boolMark(settingsInlineTags(e))},
-			// A missing or non-boolean value reads as off, as the server means it.
+			// A missing value reads as off, because that is what the server means by it.
 			[2]string{"  Slash menu anywhere", boolMark(boolean(e, "slash_anywhere"))},
 			[2]string{"  Note date", settingsNoteDateLabel(e)},
 		)
@@ -364,7 +364,7 @@ func init() {
 	settingsSetCmd.Flags().Bool("editor-show-list-guides", false, "Show list guide lines beside nested list items")
 	settingsSetCmd.Flags().Bool("editor-hide-checked", false, "Hide ticked checklist items in the note editor")
 	settingsSetCmd.Flags().Bool("editor-inline-tags", false, "Open the tag list when you type # in a note (Tag with #); =false turns it off")
-	settingsSetCmd.Flags().Bool("editor-slash-anywhere", false, "Open the insert menu when you type / after a space anywhere in a line (Slash menu anywhere); =false turns it off")
+	settingsSetCmd.Flags().Bool("editor-slash-anywhere", false, "Open the insert menu when you type / after a space anywhere in a line (Slash menu anywhere); off by default, =true turns it on")
 	settingsSetCmd.Flags().String("checked-color", "", "Color of a ticked checklist box: default or grey")
 	settingsSetCmd.Flags().String("note-date", "", "Date notes show in the apps: updated or created")
 
