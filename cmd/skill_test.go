@@ -569,9 +569,31 @@ func TestGuideDescribesExcelHeight(t *testing.T) {
 		"Don't set it on a picture, a PDF or any other file.",
 		"`0`, `050`, `900px` and `123456` are all removed",
 		"| Excel table height | `height=\"900\"` on `<harbor-embed type=\"file\">`",
+		"Use 96 or more.",
+		"a smaller stored value is kept and drawn that small",
 	} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("formatting.md should say %q", want)
+		}
+	}
+
+	// Only a file embed may carry a height in an example, and never the default.
+	embedTag := regexp.MustCompile(`<harbor-embed\b[^>]*>`)
+	for _, name := range []string{"SKILL.md", "formatting.md", "reference.md"} {
+		doc, err := skillFS.ReadFile(skillSourceDir + "/" + name)
+		if err != nil {
+			t.Fatalf("embedded %s unreadable: %v", name, err)
+		}
+		for _, tag := range embedTag.FindAllString(string(doc), -1) {
+			if !strings.Contains(tag, "height=") {
+				continue
+			}
+			if !strings.Contains(tag, `type="file"`) {
+				t.Errorf("%s gives a non-file embed a height: %s", name, tag)
+			}
+			if strings.Contains(tag, `height="448"`) {
+				t.Errorf("%s writes the default height: %s", name, tag)
+			}
 		}
 	}
 }

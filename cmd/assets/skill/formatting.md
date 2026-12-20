@@ -313,11 +313,14 @@ is saved as `height` on the file's embed:
 <harbor-embed type="file" resource="sha256:${HASH}" height="900"></harbor-embed>
 ```
 
-- **`height` is the tallest the table may be, in pixels.** A whole number from
-  1 to 99999, digits only, no unit: `height="900"`. A short sheet is not
-  stretched to fill it, and Harbor never shows a table shorter than 96.
+- **`height` is the tallest the table area may be, in pixels.** A whole number
+  from 1 to 99999, digits only, no unit: `height="900"`. The header and sheet
+  tabs are extra. A short sheet is not stretched to fill it.
+- **Use 96 or more.** A drag never goes below 96, but a smaller stored value is
+  kept and drawn that small.
 - **No `height` means 448.** Remove the attribute to put the table back to its
-  default. Don't write `height="448"`; leave it off instead.
+  default. Don't write `height="448"`; leave it off instead. If the whole sheet
+  already fits in 448, leave it off too.
 - **Only on an Excel file.** `height` does nothing on any other embed. Don't set
   it on a picture, a PDF or any other file.
 - **The server strips any other value.** `0`, `050`, `900px` and `123456` are
