@@ -522,8 +522,8 @@ func TestGuideDescribesPictureWidth(t *testing.T) {
 			t.Errorf("formatting.md should say %q", want)
 		}
 	}
-	if !strings.Contains(guide, "| `height` | not used — don't set it |") {
-		t.Error("formatting.md's attribute table should say `height` is not used")
+	if !strings.Contains(guide, "| `height` | an Excel table's tallest shown height in whole pixels — see *Excel table height* below. Don't set it on any other embed. |") {
+		t.Error("formatting.md's attribute table should say `height` is only for an Excel table")
 	}
 
 	// The advice sits in a blockquote; drop the `>` markers so its lines join up.
@@ -542,6 +542,57 @@ func TestGuideDescribesPictureWidth(t *testing.T) {
 		for _, tag := range embedTag.FindAllString(string(doc), -1) {
 			if strings.Contains(tag, `type="image"`) && strings.Contains(tag, "height=") {
 				t.Errorf("%s gives a picture a height: %s", name, tag)
+			}
+		}
+	}
+}
+
+// TestGuideDescribesExcelHeight checks the bundled guide says what `height` on an
+// Excel file's embed means, its default and allowed values, and that it belongs
+// on no other embed, so an agent sizes a table the way the apps do.
+func TestGuideDescribesExcelHeight(t *testing.T) {
+	// Join the text onto one line so a phrase that wraps still matches.
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+	formatting, err := skillFS.ReadFile(skillSourceDir + "/formatting.md")
+	if err != nil {
+		t.Fatalf("embedded formatting.md unreadable: %v", err)
+	}
+	guide := flat(string(formatting))
+	for _, want := range []string{
+		"### Excel table height (`height`)",
+		"(`.xlsx`, `.xls`)",
+		`<harbor-embed type="file" resource="sha256:${HASH}" height="900"></harbor-embed>`,
+		"1 to 99999, digits only, no unit",
+		"No `height` means 448.",
+		"Don't write `height=\"448\"`",
+		"Don't set it on a picture, a PDF or any other file.",
+		"`0`, `050`, `900px` and `123456` are all removed",
+		"| Excel table height | `height=\"900\"` on `<harbor-embed type=\"file\">`",
+		"Use 96 or more.",
+		"a smaller stored value is kept and drawn that small",
+	} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("formatting.md should say %q", want)
+		}
+	}
+
+	// Only a file embed may carry a height in an example, and never the default.
+	embedTag := regexp.MustCompile(`<harbor-embed\b[^>]*>`)
+	for _, name := range []string{"SKILL.md", "formatting.md", "reference.md"} {
+		doc, err := skillFS.ReadFile(skillSourceDir + "/" + name)
+		if err != nil {
+			t.Fatalf("embedded %s unreadable: %v", name, err)
+		}
+		for _, tag := range embedTag.FindAllString(string(doc), -1) {
+			if !strings.Contains(tag, "height=") {
+				continue
+			}
+			if !strings.Contains(tag, `type="file"`) {
+				t.Errorf("%s gives a non-file embed a height: %s", name, tag)
+			}
+			if strings.Contains(tag, `height="448"`) {
+				t.Errorf("%s writes the default height: %s", name, tag)
 			}
 		}
 	}

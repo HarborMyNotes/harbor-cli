@@ -254,7 +254,7 @@ HTML
 | `src` | an external URL (for `video`/`bookmark`) |
 | `title` | optional caption / accessible label |
 | `width` | a picture's shown width in whole pixels — see *Picture size* below |
-| `height` | not used — don't set it |
+| `height` | an Excel table's tallest shown height in whole pixels — see *Excel table height* below. Don't set it on any other embed. |
 | `align` | optional alignment |
 | `data-view` | optional "View as" mode; leave it off for the default. PDF: `all` (every page) or `title` (collapsed file card). Picture: `title` (collapsed filename bar). Video: `title` (header strip only). |
 
@@ -302,6 +302,31 @@ The size is saved as `width` on the picture's embed:
   `<harbor-embed>`. But a Markdown read turns the picture into a plain-text
   label, so writing that text back loses the picture and its size. To edit a
   note with pictures, read *and* write with `--format html`.
+
+### Excel table height (`height`)
+
+An uploaded Excel file (`.xlsx`, `.xls`) shows in the note as a table. A
+person can drag the table's bottom edge to make it taller or shorter. The size
+is saved as `height` on the file's embed:
+
+```html
+<harbor-embed type="file" resource="sha256:${HASH}" height="900"></harbor-embed>
+```
+
+- **`height` is the tallest the table area may be, in pixels.** A whole number
+  from 1 to 99999, digits only, no unit: `height="900"`. The header and sheet
+  tabs are extra. A short sheet is not stretched to fill it.
+- **Use 96 or more.** A drag never goes below 96, but a smaller stored value is
+  kept and drawn that small.
+- **No `height` means 448.** Remove the attribute to put the table back to its
+  default. Don't write `height="448"`; leave it off instead. If the whole sheet
+  already fits in 448, leave it off too.
+- **Only on an Excel file.** `height` does nothing on any other embed. Don't set
+  it on a picture, a PDF or any other file.
+- **The server strips any other value.** `0`, `050`, `900px` and `123456` are
+  all removed when the note is saved. The table stays, at the default height.
+- **A Markdown read loses it.** As with a picture's `width`, read *and* write
+  with `--format html` to keep it.
 
 ---
 
@@ -383,6 +408,7 @@ harbor notes append "$NOTE_ID" --format html --content '<p style="color:#1e8e3e;
 | Semantic classes | `class="…"` | ✅ |
 | Embedded uploaded file/image | `<harbor-embed type=… resource="sha256:…">` | ✅ |
 | Picture size | `width="420"` on `<harbor-embed type="image">` (whole pixels, 1–99999) | ✅ read back with `--format html` |
+| Excel table height | `height="900"` on `<harbor-embed type="file">` for an `.xlsx`/`.xls` file (whole pixels, 1–99999) | ✅ read back with `--format html` |
 | External image | `<img src="https://…">` | ✅ |
 | Scripts / JS / event handlers | `<script>`, `onclick=…`, `javascript:` URLs | ❌ stripped |
 | Arbitrary CSS (`position`, `margin`, …) | inline `style` outside the allowlist | ❌ stripped |
