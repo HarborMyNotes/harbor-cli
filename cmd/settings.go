@@ -86,6 +86,10 @@ default.
 is off, typing # in a note in the apps no longer opens the tag list, and a closing #
 no longer makes a tag. Tags already in your notes stay.
 
+--editor-slash-anywhere turns the "Slash menu anywhere" setting on or off (off by
+default). When it is on, typing / after a space opens the insert menu anywhere in
+a line in the apps, not only on an empty line.
+
 --note-date picks which date notes show in the apps: updated (the date a note was
 last changed, the default) or created. The CLI's own date columns do not change.
 
@@ -104,6 +108,7 @@ The security-email preference cannot be disabled, so there is no flag for it.`,
   harbor settings set --editor-show-list-guides=false
   harbor settings set --editor-hide-checked
   harbor settings set --editor-inline-tags=false
+  harbor settings set --editor-slash-anywhere=true
   harbor settings set --checked-color grey
   harbor settings set --note-date created
   harbor settings set --paper-size a4
@@ -188,6 +193,7 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 	addBoolIfChanged(cmd, editor, "editor-show-list-guides", "show_list_guides")
 	addBoolIfChanged(cmd, editor, "editor-hide-checked", "hide_checked")
 	addBoolIfChanged(cmd, editor, "editor-inline-tags", "inline_tags")
+	addBoolIfChanged(cmd, editor, "editor-slash-anywhere", "slash_anywhere")
 	if cmd.Flags().Changed("checked-color") {
 		color, err := settingsCheckedColor(stringFlag(cmd, "checked-color"))
 		if err != nil {
@@ -290,6 +296,8 @@ func displaySettings(data []byte) {
 			[2]string{"  Hide checked items", boolMark(boolean(e, "hide_checked"))},
 			[2]string{"  Checked box color", settingsCheckedColorLabel(e)},
 			[2]string{"  Tag with #", boolMark(settingsInlineTags(e))},
+			// A missing or non-boolean value reads as off, as the server means it.
+			[2]string{"  Slash menu anywhere", boolMark(boolean(e, "slash_anywhere"))},
 			[2]string{"  Note date", settingsNoteDateLabel(e)},
 		)
 	}
@@ -356,6 +364,7 @@ func init() {
 	settingsSetCmd.Flags().Bool("editor-show-list-guides", false, "Show list guide lines beside nested list items")
 	settingsSetCmd.Flags().Bool("editor-hide-checked", false, "Hide ticked checklist items in the note editor")
 	settingsSetCmd.Flags().Bool("editor-inline-tags", false, "Open the tag list when you type # in a note (Tag with #); =false turns it off")
+	settingsSetCmd.Flags().Bool("editor-slash-anywhere", false, "Open the insert menu when you type / after a space anywhere in a line (Slash menu anywhere); =false turns it off")
 	settingsSetCmd.Flags().String("checked-color", "", "Color of a ticked checklist box: default or grey")
 	settingsSetCmd.Flags().String("note-date", "", "Date notes show in the apps: updated or created")
 
