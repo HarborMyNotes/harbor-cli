@@ -563,9 +563,13 @@ Account preferences (NOT synced; last-write-wins). `set` is a partial update.
 items in the note editor; they stay in the note, and `notes get` and exports
 still return them), `--editor-inline-tags` (the "Tag with #" setting, on by
 default: typing `#` in a note in the apps opens the tag list and a closing `#`
-makes a tag; `=false` turns both off, and existing tags stay), `--checked-color default\|grey` (the color of a ticked
-checklist box in your own notes: `default` is Harbor's accent color; print,
-exports and shared pages always use the default), `--note-date
+makes a tag; `=false` turns both off, and existing tags stay),
+`--editor-slash-anywhere` (the "Slash menu anywhere" setting, off by default:
+`=true` lets a `/` typed after a space open the insert menu anywhere in a line
+in the apps, not only on an empty line; `=false` turns it back off),
+`--checked-color default\|grey` (the color of a ticked checklist box in your own
+notes: `default` is Harbor's accent color; print, exports and shared pages always
+use the default), `--note-date
 updated\|created` (which date notes show in the apps: `updated`, the default, or
 `created`; the CLI's own date columns do not change), `--paper-size
 auto\|letter\|legal\|a3\|a4\|a5\|b5` (the page size of every PDF Harbor makes;

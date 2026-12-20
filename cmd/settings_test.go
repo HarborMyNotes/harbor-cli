@@ -33,6 +33,7 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().Bool("editor-show-list-guides", false, "")
 	c.Flags().Bool("editor-hide-checked", false, "")
 	c.Flags().Bool("editor-inline-tags", false, "")
+	c.Flags().Bool("editor-slash-anywhere", false, "")
 	c.Flags().String("checked-color", "", "")
 	c.Flags().String("note-date", "", "")
 	c.Flags().Bool("email-reminders", false, "")
@@ -92,7 +93,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 	if len(editor) != 1 || editor["font_size"] != 16+2 {
 		t.Errorf("editor_prefs = %v, want only {font_size:18}", editor)
 	}
-	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "inline_tags", "checked_color", "note_date"} {
+	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "inline_tags", "slash_anywhere", "checked_color", "note_date"} {
 		if _, ok := editor[k]; ok {
 			t.Errorf("editor_prefs.%s should be absent, got %v", k, editor)
 		}
@@ -512,8 +513,8 @@ func TestSettingsSetNoteDateServerRefusal(t *testing.T) {
 }
 
 // TestDisplaySettingsNoteDate verifies the "Note date" row shows the value the
-// server sends, reads a missing value as updated, and sits right after "Tag
-// with #" in the Editor block.
+// server sends, reads a missing value as updated, and sits right after "Slash
+// menu anywhere" in the Editor block.
 func TestDisplaySettingsNoteDate(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -533,17 +534,17 @@ func TestDisplaySettingsNoteDate(t *testing.T) {
 				t.Errorf("value = %q, want %q:\n%s", got, tc.want, out)
 			}
 			lines := strings.Split(out, "\n")
-			row, tags := -1, -1
+			row, slash := -1, -1
 			for i, l := range lines {
 				if strings.Contains(l, "Note date") {
 					row = i
 				}
-				if strings.Contains(l, "Tag with #") {
-					tags = i
+				if strings.Contains(l, "Slash menu anywhere") {
+					slash = i
 				}
 			}
-			if tags == -1 || row != tags+1 {
-				t.Errorf("row %d should come right after \"Tag with #\" (row %d):\n%s", row, tags, out)
+			if slash == -1 || row != slash+1 {
+				t.Errorf("row %d should come right after \"Slash menu anywhere\" (row %d):\n%s", row, slash, out)
 			}
 		})
 	}
@@ -631,6 +632,93 @@ func TestDisplaySettingsInlineTags(t *testing.T) {
 			}
 			if color == -1 || row != color+1 {
 				t.Errorf("row %d should come right after \"Checked box color\" (row %d):\n%s", row, color, out)
+			}
+		})
+	}
+}
+
+// TestSettingsSetSlashAnywhereWireBody runs the real 'settings set' against a
+// mock API and pins the exact PUT body. The server refuses anything but a JSON
+// boolean for this key, so the body must carry true/false, never a string.
+func TestSettingsSetSlashAnywhereWireBody(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"=true turns it on", []string{"--editor-slash-anywhere=true"}, `{"editor_prefs":{"slash_anywhere":true}}`},
+		{"=false turns it off", []string{"--editor-slash-anywhere=false"}, `{"editor_prefs":{"slash_anywhere":false}}`},
+		{"bare flag turns it on", []string{"--editor-slash-anywhere"}, `{"editor_prefs":{"slash_anywhere":true}}`},
+		{"not passed sends nothing for it", []string{"--theme", "dark"}, `{"theme":"dark"}`},
+		{"other editor pref leaves it out", []string{"--editor-inline-tags=false"}, `{"editor_prefs":{"inline_tags":false}}`},
+		{"sent beside Tag with #", []string{"--editor-slash-anywhere=true", "--editor-inline-tags=false"}, `{"editor_prefs":{"inline_tags":false,"slash_anywhere":true}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{}}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			if _, err := runCLI(t, m, args...); err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSettingsSetSlashAnywhereServerRefusal verifies the server's 422 for a bad
+// slash_anywhere value reaches the user with the key and its message.
+func TestSettingsSetSlashAnywhereServerRefusal(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.slash_anywhere":"must be true or false"},"request_id":"req_test"}}`},
+	})
+	_, err := runCLI(t, m, "settings", "set", "--editor-slash-anywhere=true")
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an *client.APIError", err)
+	}
+	errOut := captureStderr(t, func() { renderError(err) })
+	if !strings.Contains(errOut, "editor_prefs.slash_anywhere: must be true or false") {
+		t.Errorf("the server's message is missing:\n%s", errOut)
+	}
+}
+
+// TestDisplaySettingsSlashAnywhere verifies the "Slash menu anywhere" row
+// follows the stored value, reads a missing (or non-boolean) value as off, and
+// sits right after "Tag with #".
+func TestDisplaySettingsSlashAnywhere(t *testing.T) {
+	cases := []struct {
+		name   string
+		editor string
+		mark   string
+	}{
+		{"on", `{"slash_anywhere":true}`, "✓"},
+		{"off", `{"slash_anywhere":false}`, "·"},
+		{"missing reads as off", `{}`, "·"},
+		{"null reads as off", `{"slash_anywhere":null}`, "·"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(`{"data":{"theme":"system","editor_prefs":` + tc.editor + `}}`)
+			out := captureStdout(t, func() { displaySettings(data) })
+			if got := settingsRowValue(t, out, "Slash menu anywhere"); !strings.Contains(got, tc.mark) {
+				t.Errorf("value = %q, want mark %q:\n%s", got, tc.mark, out)
+			}
+			lines := strings.Split(out, "\n")
+			row, tags := -1, -1
+			for i, l := range lines {
+				if strings.Contains(l, "Slash menu anywhere") {
+					row = i
+				}
+				if strings.Contains(l, "Tag with #") {
+					tags = i
+				}
+			}
+			if tags == -1 || row != tags+1 {
+				t.Errorf("row %d should come right after \"Tag with #\" (row %d):\n%s", row, tags, out)
 			}
 		})
 	}
