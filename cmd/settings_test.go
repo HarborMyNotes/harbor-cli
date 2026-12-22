@@ -23,6 +23,7 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().String("default-sort", "", "")
 	c.Flags().String("locale", "", "")
 	c.Flags().String("timezone", "", "")
+	c.Flags().String("week-start", "", "")
 	c.Flags().String("paper-size", "", "")
 	c.Flags().Bool("offline-icons-on-shortcuts-and-stacks", false, "")
 	c.Flags().Int("editor-font-size", 0, "")
@@ -80,7 +81,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 		t.Errorf("notification_prefs should be absent, body = %v", body)
 	}
 	// Untouched scalars must be absent too.
-	for _, k := range []string{"locale", "timezone", "default_sort", "default_notebook_id", "paper_size", "offline_icons_on_shortcuts_and_stacks"} {
+	for _, k := range []string{"locale", "timezone", "default_sort", "default_notebook_id", "week_start", "paper_size", "offline_icons_on_shortcuts_and_stacks"} {
 		if _, ok := body[k]; ok {
 			t.Errorf("%s should be absent, body = %v", k, body)
 		}
@@ -873,7 +874,7 @@ func TestSettingsSetPaperSizeRefused(t *testing.T) {
 }
 
 // TestDisplaySettingsPaperSize verifies the "Paper size" row reads like the
-// apps' picker and sits right after "Timezone", the setting Automatic follows.
+// apps' picker and sits right after "Week starts on".
 func TestDisplaySettingsPaperSize(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -896,9 +897,112 @@ func TestDisplaySettingsPaperSize(t *testing.T) {
 				t.Errorf("value = %q, want %q:\n%s", got, tc.want, out)
 			}
 			lines := strings.Split(out, "\n")
-			row, zone := -1, -1
+			row, week := -1, -1
 			for i, l := range lines {
 				if strings.Contains(l, "Paper size") {
+					row = i
+				}
+				if strings.Contains(l, "Week starts on") {
+					week = i
+				}
+			}
+			if week == -1 || row != week+1 {
+				t.Errorf("row %d should come right after \"Week starts on\" (row %d):\n%s", row, week, out)
+			}
+		})
+	}
+}
+
+// TestSettingsSetWeekStartWireBody runs the real 'settings set' against a mock
+// API and pins the exact PUT body: week_start is top level, auto is sent as ""
+// (the server refuses null), and the reply is shown with the new row.
+func TestSettingsSetWeekStartWireBody(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		reply string
+		want  string
+		shown string
+	}{
+		{"monday", []string{"--week-start", "monday"}, `"week_start":"monday","week_start_auto":"sunday"`, `{"week_start":"monday"}`, "Monday"},
+		{"sunday", []string{"--week-start", "sunday"}, `"week_start":"sunday","week_start_auto":"monday"`, `{"week_start":"sunday"}`, "Sunday"},
+		{"auto sends empty", []string{"--week-start", "auto"}, `"week_start":"","week_start_auto":"monday"`, `{"week_start":""}`, "Automatic (Monday)"},
+		{"automatic is auto", []string{"--week-start", "Automatic"}, `"week_start":"","week_start_auto":"sunday"`, `{"week_start":""}`, "Automatic (Sunday)"},
+		{"case and spaces are forgiven", []string{"--week-start", " Monday "}, `"week_start":"monday"`, `{"week_start":"monday"}`, "Monday"},
+		{"sent beside another setting", []string{"--week-start=monday", "--theme", "dark"}, `"week_start":"monday"`, `{"theme":"dark","week_start":"monday"}`, "Monday"},
+		{"not passed sends nothing for it", []string{"--theme", "dark"}, `"week_start":"","week_start_auto":"sunday"`, `{"theme":"dark"}`, "Automatic (Sunday)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"theme":"dark",` + tc.reply + `}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			out, err := runCLI(t, m, args...)
+			if err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+			if got := settingsRowValue(t, out, "Week starts on"); got != tc.shown {
+				t.Errorf("Week starts on row = %q, want %q:\n%s", got, tc.shown, out)
+			}
+		})
+	}
+}
+
+// TestSettingsSetWeekStartRefused verifies a day the server would refuse fails in
+// the CLI with the allowed list, and that no request is made — not even when it
+// sits beside a valid flag.
+func TestSettingsSetWeekStartRefused(t *testing.T) {
+	for _, value := range []string{"saturday", "mon", "1", "", "null"} {
+		t.Run(value, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{})
+			_, err := runCLI(t, m, "settings", "set", "--theme", "dark", "--week-start", value)
+			if err == nil {
+				t.Fatalf("--week-start %q should be refused", value)
+			}
+			if !strings.Contains(err.Error(), "--week-start must be one of auto|sunday|monday") {
+				t.Errorf("error = %q, want the allowed list", err)
+			}
+			if calls := m.calls(); len(calls) != 0 {
+				t.Errorf("a refused value must not reach the server, got %v", calls)
+			}
+		})
+	}
+}
+
+// TestDisplaySettingsWeekStart verifies the "Week starts on" row reads like the
+// apps' picker and sits right after "Timezone", the setting Automatic follows.
+func TestDisplaySettingsWeekStart(t *testing.T) {
+	cases := []struct {
+		name   string
+		fields string
+		want   string
+	}{
+		{"a day", `"week_start":"sunday","week_start_auto":"monday"`, "Sunday"},
+		{"automatic names its day", `"week_start":"","week_start_auto":"monday"`, "Automatic (Monday)"},
+		{"automatic without week_start_auto", `"week_start":""`, "Automatic"},
+		{"an older server sends neither", ``, "Automatic"},
+		{"an unknown day reads as automatic", `"week_start":"saturday","week_start_auto":"monday"`, "Automatic (Monday)"},
+		{"an unknown day without week_start_auto", `"week_start":"saturday"`, "Automatic"},
+		{"an unknown week_start_auto is not named", `"week_start":"","week_start_auto":"saturday"`, "Automatic"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := `"timezone":"Europe/Zurich"`
+			if tc.fields != "" {
+				fields += "," + tc.fields
+			}
+			out := captureStdout(t, func() { displaySettings([]byte(`{"data":{` + fields + `}}`)) })
+			if got := settingsRowValue(t, out, "Week starts on"); got != tc.want {
+				t.Errorf("value = %q, want %q:\n%s", got, tc.want, out)
+			}
+			lines := strings.Split(out, "\n")
+			row, zone := -1, -1
+			for i, l := range lines {
+				if strings.Contains(l, "Week starts on") {
 					row = i
 				}
 				if strings.Contains(l, "Timezone") {

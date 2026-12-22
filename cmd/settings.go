@@ -13,8 +13,9 @@ import (
 )
 
 // settingsCmd is the parent for account-level user preferences (theme, default
-// notebook, sort, locale, timezone, paper size, offline icons, notification and
-// editor preferences). Run on its own it shows them, like 'harbor settings get'.
+// notebook, sort, locale, timezone, week start, paper size, offline icons,
+// notification and editor preferences). Run on its own it shows them, like
+// 'harbor settings get'.
 var settingsCmd = &cobra.Command{
 	Use:     "settings",
 	Aliases: []string{"prefs", "preferences"},
@@ -26,10 +27,9 @@ var settingsCmd = &cobra.Command{
 Run 'harbor settings' on its own to see them (the same as 'harbor settings get').
 
 Settings cover your theme, default notebook, default note sort, locale, timezone,
-paper size, offline icons on shortcuts and stacks, notification preferences, and
-editor preferences. They are account
-metadata (not note data) and are NOT part of the sync stream — last write wins
-across devices.
+week start, paper size, offline icons on shortcuts and stacks, notification
+preferences, and editor preferences. They are account metadata (not note data) and
+are NOT part of the sync stream — last write wins across devices.
 
 'set' is a partial update: only the flags you actually pass are sent, and the
 server deep-merges the nested notification/editor preferences, so you can change
@@ -93,6 +93,11 @@ a line in the apps, not only on an empty line.
 --note-date picks which date notes show in the apps: updated (the date a note was
 last changed, the default) or created. The CLI's own date columns do not change.
 
+--week-start picks the first day of the week in the apps' calendars: sunday or
+monday. auto (Automatic, the default) picks the day from your timezone; 'harbor
+settings get' shows which, as "Automatic (Monday)". Due dates, reminders and
+search do not change.
+
 --paper-size sets the page size of every PDF Harbor makes: letter, legal, a3, a4,
 a5 or b5. auto (Automatic, the default) picks Letter or A4 from your timezone;
 'harbor settings get' shows which, as "Automatic (A4)".
@@ -111,6 +116,8 @@ The security-email preference cannot be disabled, so there is no flag for it.`,
   harbor settings set --editor-slash-anywhere=true
   harbor settings set --checked-color grey
   harbor settings set --note-date created
+  harbor settings set --week-start monday
+  harbor settings set --week-start auto
   harbor settings set --paper-size a4
   harbor settings set --paper-size auto
   harbor settings set --offline-icons-on-shortcuts-and-stacks=true
@@ -153,6 +160,13 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 	addStringIfChanged(cmd, body, "default-sort", "default_sort")
 	addStringIfChanged(cmd, body, "locale", "locale")
 	addStringIfChanged(cmd, body, "timezone", "timezone")
+	if cmd.Flags().Changed("week-start") {
+		day, err := settingsWeekStart(stringFlag(cmd, "week-start"))
+		if err != nil {
+			return nil, err
+		}
+		body["week_start"] = day
+	}
 	if cmd.Flags().Changed("paper-size") {
 		size, err := settingsPaperSize(stringFlag(cmd, "paper-size"))
 		if err != nil {
@@ -249,6 +263,29 @@ func settingsNoteDate(value string) (string, error) {
 	return "", fmt.Errorf("--note-date must be one of %s", strings.Join(settingsNoteDates, "|"))
 }
 
+// settingsWeekStartNames maps the days the server accepts for week_start, besides
+// "" for Automatic, to the names the apps show.
+var settingsWeekStartNames = map[string]string{
+	"sunday": "Sunday",
+	"monday": "Monday",
+}
+
+// settingsWeekStart checks a --week-start value before any request and returns
+// what to store. The server stores Automatic as "", which reads as a mistake on a
+// command line, so the flag takes "auto", or "automatic" as 'settings get' prints
+// it. Case and outer spaces are forgiven because the server only takes the
+// lowercase spelling.
+func settingsWeekStart(value string) (string, error) {
+	day := strings.ToLower(strings.TrimSpace(value))
+	if day == "auto" || day == "automatic" {
+		return "", nil
+	}
+	if _, ok := settingsWeekStartNames[day]; ok {
+		return day, nil
+	}
+	return "", errors.New("--week-start must be one of auto|sunday|monday")
+}
+
 // ===========================================================================
 // Display
 // ===========================================================================
@@ -268,6 +305,7 @@ func displaySettings(data []byte) {
 		{"Default sort", str(s, "default_sort")},
 		{"Locale", str(s, "locale")},
 		{"Timezone", str(s, "timezone")},
+		{"Week starts on", settingsWeekStartLabel(str(s, "week_start"), str(s, "week_start_auto"))},
 		{"Paper size", paperSizeSettingLabel(str(s, "paper_size"), str(s, "paper_size_auto"))},
 		{"Show offline icons on shortcuts and stacks", boolMark(boolean(s, "offline_icons_on_shortcuts_and_stacks"))},
 	}
@@ -304,6 +342,21 @@ func displaySettings(data []byte) {
 
 	pairs = append(pairs, [2]string{"Updated", epochMS(num(s, "updated_at"))})
 	printKV(pairs)
+}
+
+// settingsWeekStartLabel renders the saved week start the way the web app's picker
+// does: "Monday" for a day, and "Automatic (Monday)" for Automatic, with auto being
+// the server's week_start_auto. A day it does not know reads as Automatic, which is
+// how the apps treat it, and a missing or unknown week_start_auto (an older server)
+// leaves plain "Automatic".
+func settingsWeekStartLabel(day, auto string) string {
+	if name, ok := settingsWeekStartNames[day]; ok {
+		return name
+	}
+	if name, ok := settingsWeekStartNames[auto]; ok {
+		return "Automatic (" + name + ")"
+	}
+	return "Automatic"
 }
 
 // settingsCheckedColorLabel renders editor_prefs.checked_color as the value you
@@ -352,6 +405,7 @@ func init() {
 	settingsSetCmd.Flags().String("default-sort", "", "Default note sort: -updated_at, updated_at, -created_at, created_at, title, or -title")
 	settingsSetCmd.Flags().String("locale", "", "Locale as a BCP-47 tag (e.g. en-US)")
 	settingsSetCmd.Flags().String("timezone", "", "IANA timezone (e.g. America/New_York)")
+	settingsSetCmd.Flags().String("week-start", "", "First day of the week in the apps' calendars: auto, sunday, or monday")
 	settingsSetCmd.Flags().String("paper-size", "", "Page size of every PDF: auto, letter, legal, a3, a4, a5, or b5")
 	settingsSetCmd.Flags().Bool("offline-icons-on-shortcuts-and-stacks", false, "Show offline icons on Shortcuts and folded stacks in the apps; =false turns it off")
 
