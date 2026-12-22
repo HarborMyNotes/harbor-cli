@@ -4,7 +4,9 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -41,6 +43,18 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().Bool("email-product-news", false, "")
 	c.Flags().Bool("push-reminders", false, "")
 	return c
+}
+
+// settingsSavedReply is GET /settings for an account that has saved settings, so
+// 'settings set' has no reason to add a time zone to its PUT.
+var settingsSavedReply = mockReply{Status: 200, Body: `{"data":{"timezone":"UTC","updated_at":1750000000000}}`}
+
+// stubComputerTimeZone makes this computer report zone for one test.
+func stubComputerTimeZone(t *testing.T, zone string) {
+	t.Helper()
+	real := computerTimeZone
+	computerTimeZone = func() string { return zone }
+	t.Cleanup(func() { computerTimeZone = real })
 }
 
 // mustBuildSetBody runs settingsBuildSetBody and fails the test on an error, for
@@ -201,6 +215,7 @@ func TestSettingsSetListGuidesWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{}}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -265,6 +280,7 @@ func TestSettingsSetHideCheckedWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{}}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -349,6 +365,7 @@ func TestSettingsSetCheckedColorWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{"checked_color":"grey"}}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -387,6 +404,7 @@ func TestSettingsSetCheckedColorRefused(t *testing.T) {
 // the value anyway, its 422 message reaches the person naming the field.
 func TestSettingsSetCheckedColorServerRefusal(t *testing.T) {
 	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/settings": settingsSavedReply,
 		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.checked_color":"must be one of default, grey"},"request_id":"req_test"}}`},
 	})
 	_, err := runCLI(t, m, "settings", "set", "--checked-color", "grey")
@@ -458,6 +476,7 @@ func TestSettingsSetNoteDateWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{"note_date":"created"}}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -500,6 +519,7 @@ func TestSettingsSetNoteDateRefused(t *testing.T) {
 // value anyway, its 422 message reaches the person naming the field.
 func TestSettingsSetNoteDateServerRefusal(t *testing.T) {
 	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/settings": settingsSavedReply,
 		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.note_date":"must be one of updated, created"},"request_id":"req_test"}}`},
 	})
 	_, err := runCLI(t, m, "settings", "set", "--note-date", "created")
@@ -570,6 +590,7 @@ func TestSettingsSetInlineTagsWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{}}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -587,6 +608,7 @@ func TestSettingsSetInlineTagsWireBody(t *testing.T) {
 // inline_tags value reaches the user with the key and its message.
 func TestSettingsSetInlineTagsServerRefusal(t *testing.T) {
 	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/settings": settingsSavedReply,
 		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.inline_tags":"must be true or false"},"request_id":"req_test"}}`},
 	})
 	_, err := runCLI(t, m, "settings", "set", "--editor-inline-tags=false")
@@ -657,6 +679,7 @@ func TestSettingsSetSlashAnywhereWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{}}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -674,6 +697,7 @@ func TestSettingsSetSlashAnywhereWireBody(t *testing.T) {
 // slash_anywhere value reaches the user with the key and its message.
 func TestSettingsSetSlashAnywhereServerRefusal(t *testing.T) {
 	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/settings": settingsSavedReply,
 		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.slash_anywhere":"must be true or false"},"request_id":"req_test"}}`},
 	})
 	_, err := runCLI(t, m, "settings", "set", "--editor-slash-anywhere=true")
@@ -744,6 +768,7 @@ func TestSettingsSetOfflineIconsWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"theme":"dark"}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -762,6 +787,7 @@ func TestSettingsSetOfflineIconsWireBody(t *testing.T) {
 // its message.
 func TestSettingsSetOfflineIconsServerRefusal(t *testing.T) {
 	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/settings": settingsSavedReply,
 		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"offline_icons_on_shortcuts_and_stacks":"must be true or false"},"request_id":"req_test"}}`},
 	})
 	_, err := runCLI(t, m, "settings", "set", "--offline-icons-on-shortcuts-and-stacks")
@@ -835,6 +861,7 @@ func TestSettingsSetPaperSizeWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"theme":"dark",` + tc.reply + `}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -935,6 +962,7 @@ func TestSettingsSetWeekStartWireBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
 				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"theme":"dark",` + tc.reply + `}}`},
 			})
 			args := append([]string{"settings", "set"}, tc.args...)
@@ -1059,5 +1087,108 @@ func TestSettingsBareShowsSettings(t *testing.T) {
 	}
 	if calls := m.calls(); len(calls) != 0 {
 		t.Errorf("a mistyped subcommand must not fetch anything, got %v", calls)
+	}
+}
+
+// TestSettingsSetFirstSaveZone runs the real 'settings set' and pins when its PUT
+// also carries this computer's time zone: only on an account's first save, and only
+// while the zone is still the server's UTC placeholder. The notice goes with it.
+func TestSettingsSetFirstSaveZone(t *testing.T) {
+	const get, put = "GET /api/v1/settings", "PUT /api/v1/settings"
+	cases := []struct {
+		name     string
+		computer string
+		settings string
+		args     []string
+		want     string
+		calls    string
+		notice   bool
+	}{
+		{"first save sends the zone", "America/Denver", `{"timezone":"UTC","updated_at":null}`,
+			[]string{"--week-start", "monday"}, `{"timezone":"America/Denver","week_start":"monday"}`, get + "," + put, true},
+		{"--timezone wins and needs no read", "America/Denver", `{"timezone":"UTC","updated_at":null}`,
+			[]string{"--timezone", "Europe/Paris"}, `{"timezone":"Europe/Paris"}`, put, false},
+		{"--timezone UTC is a choice", "America/Denver", `{"timezone":"UTC","updated_at":null}`,
+			[]string{"--timezone", "UTC"}, `{"timezone":"UTC"}`, put, false},
+		{"a zone from sign-up or the profile stays", "America/Denver", `{"timezone":"Europe/Paris","updated_at":null}`,
+			[]string{"--theme", "dark"}, `{"theme":"dark"}`, get + "," + put, false},
+		{"saved settings keep UTC", "America/Denver", `{"timezone":"UTC","updated_at":1750000000000}`,
+			[]string{"--theme", "dark"}, `{"theme":"dark"}`, get + "," + put, false},
+		{"a missing updated_at is not a first save", "America/Denver", `{"timezone":"UTC"}`,
+			[]string{"--theme", "dark"}, `{"theme":"dark"}`, get + "," + put, false},
+		{"an unknown computer zone sends nothing", "", `{"timezone":"UTC","updated_at":null}`,
+			[]string{"--theme", "dark"}, `{"theme":"dark"}`, put, false},
+	}
+	for _, tc := range cases {
+		for _, asJSON := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/json=%v", tc.name, asJSON), func(t *testing.T) {
+				stubComputerTimeZone(t, tc.computer)
+				m := newAPIMock(t, map[string]mockReply{
+					get: {Status: 200, Body: `{"data":` + tc.settings + `}`},
+					put: {Status: 200, Body: `{"data":{"theme":"dark"}}`},
+				})
+				args := append([]string{"settings", "set"}, tc.args...)
+				if asJSON {
+					args = append(args, "--json")
+				}
+				var out string
+				var err error
+				errOut := captureStderr(t, func() { out, err = runCLI(t, m, args...) })
+				if err != nil {
+					t.Fatalf("settings set: %v", err)
+				}
+				if got := m.rawBodyOf(t, put); got != tc.want {
+					t.Errorf("body = %s, want %s", got, tc.want)
+				}
+				if got := strings.Join(m.calls(), ","); got != tc.calls {
+					t.Errorf("calls = %s, want %s", got, tc.calls)
+				}
+				wantNotice := fmt.Sprintf(settingsZoneNotice, tc.computer)
+				if tc.notice && strings.Count(errOut, wantNotice) != 1 {
+					t.Errorf("stderr = %q, want one line %q", errOut, wantNotice)
+				}
+				if !tc.notice && errOut != "" {
+					t.Errorf("stderr = %q, want nothing", errOut)
+				}
+				if asJSON && !json.Valid([]byte(out)) {
+					t.Errorf("--json stdout is not clean JSON:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+// TestSettingsSetFirstSaveZoneErrors verifies that a failed read stops the save,
+// because saving anyway could store UTC, and that a refused save prints no notice.
+func TestSettingsSetFirstSaveZoneErrors(t *testing.T) {
+	broken := mockReply{Status: 500, Body: apiErrorBody("internal", "boom")}
+	cases := []struct {
+		name  string
+		get   mockReply
+		calls int
+	}{
+		{"read fails", broken, 1},
+		{"save fails", mockReply{Status: 200, Body: `{"data":{"timezone":"UTC","updated_at":null}}`}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stubComputerTimeZone(t, "America/Denver")
+			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": tc.get,
+				"PUT /api/v1/settings": broken,
+			})
+			var err error
+			errOut := captureStderr(t, func() { _, err = runCLI(t, m, "settings", "set", "--theme", "dark") })
+			var apiErr *client.APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("err = %v, want an *client.APIError", err)
+			}
+			if got := m.calls(); len(got) != tc.calls {
+				t.Errorf("calls = %v, want %d", got, tc.calls)
+			}
+			if errOut != "" {
+				t.Errorf("stderr = %q, want no notice", errOut)
+			}
+		})
 	}
 }
