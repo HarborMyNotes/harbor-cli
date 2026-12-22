@@ -6,6 +6,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/HarborMyNotes/harbor-cli/client"
@@ -31,7 +32,8 @@ week start, paper size, offline icons on shortcuts and stacks, notification
 preferences, and editor preferences. They are account metadata (not note data) and
 are NOT part of the sync stream — last write wins across devices.
 
-'set' is a partial update: only the flags you actually pass are sent, and the
+'set' is a partial update: only the flags you actually pass are sent (your first
+save can add this computer's timezone, see 'harbor settings set --help'), and the
 server deep-merges the nested notification/editor preferences, so you can change
 a single field without disturbing the rest.`,
 }
@@ -72,6 +74,9 @@ var settingsSetCmd = &cobra.Command{
 The nested notification and editor preferences are deep-merged on the server, so
 changing one (for example --editor-font-size) leaves every other preference
 untouched.
+
+Your first save also sets your timezone to this computer's, if it is still UTC.
+Pass --timezone to choose another, or to keep UTC.
 
 The default notebook is handled three ways:
   --default-notebook <id>     adopt that notebook (it must exist)
@@ -137,13 +142,56 @@ The security-email preference cannot be disabled, so there is no flag for it.`,
 		if err != nil {
 			return err
 		}
+		zone, err := settingsFirstSaveZone(c, body)
+		if err != nil {
+			return err
+		}
+		if zone != "" {
+			body["timezone"] = zone
+		}
 		data, err := c.UpdateSettings(body)
 		if err != nil {
 			return err
 		}
+		if zone != "" {
+			fmt.Fprintln(os.Stderr, dim(fmt.Sprintf(settingsZoneNotice, zone)))
+		}
 		printResult(data, displaySettings)
 		return nil
 	},
+}
+
+// settingsZoneNotice tells the person that their first save also set the time zone.
+const settingsZoneNotice = "Time zone set to %s, from this computer. Use --timezone to change it."
+
+// settingsFirstSaveZone returns the time zone to send with this save, or "" for none.
+//
+// Until the first save the apps show dates in the device's own zone. The first save
+// ends that: without a zone in it the server stores UTC as if the person chose it.
+// So that save also carries this computer's zone. It does so only while the server
+// reports UTC: a zone from sign-up or the profile shows here even before the first
+// save, and the server keeps it by itself.
+//
+// A failed read stops the save, because saving without the answer could store UTC.
+func settingsFirstSaveZone(c *client.Client, body map[string]any) (string, error) {
+	if _, sent := body["timezone"]; sent {
+		return "", nil
+	}
+	zone := computerTimeZone()
+	if zone == "" {
+		return "", nil
+	}
+	data, err := c.GetSettings()
+	if err != nil {
+		return "", err
+	}
+	current := parseJSON(client.UnwrapData(data))
+	// Only an explicit null means "never saved"; a missing key says nothing.
+	updated, known := current["updated_at"]
+	if !known || updated != nil || str(current, "timezone") != "UTC" {
+		return "", nil
+	}
+	return zone, nil
 }
 
 // settingsBuildSetBody assembles the partial PUT body for 'settings set' from

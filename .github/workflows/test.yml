@@ -40,6 +40,10 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # The tests run on Linux, so this is what checks the Windows-only files.
+      - name: Vet (Windows)
+        run: GOOS=windows go vet ./...
+
       - name: Build
         run: go build ./...
 

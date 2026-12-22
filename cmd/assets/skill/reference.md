@@ -547,7 +547,10 @@ Write flags on `harbor notes create`: `--encrypt` (force, needs the passphrase),
 
 ## Settings  (aliases: `prefs`, `preferences`)
 
-Account preferences (NOT synced; last-write-wins). `set` is a partial update.
+Account preferences (NOT synced; last-write-wins). `set` is a partial update. The
+first `set` on an account whose timezone is still UTC also sends this computer's
+timezone (a line on stderr says so); pass `--timezone` to choose another, or
+`--timezone UTC` to keep UTC.
 
 | Command | What it does |
 |---|---|
