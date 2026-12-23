@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -108,7 +109,7 @@ func TestInboundEmailProfileGate(t *testing.T) {
 }
 
 func TestRenderInboundEmailReset(t *testing.T) {
-	out := captureStdout(t, func() { renderInboundEmailReset("jane.9xq2mvbr@m.example.test") })
+	out := captureStdout(t, func() { renderInboundEmailReset("jane.9xq2mvbr@m.example.test", "") })
 	if !strings.Contains(out, "jane.9xq2mvbr@m.example.test") {
 		t.Errorf("new address missing:\n%s", out)
 	}
@@ -437,6 +438,141 @@ func TestInboundEmailRunEsMapForbidden(t *testing.T) {
 				t.Errorf("err = %q, want the mapped explanation %q", err.Error(), errInboundEmailUndisclosed.Error())
 			}
 		})
+	}
+}
+
+// taskProfileBody is a GET/PUT /profile response from a server that also sends
+// the task address. The tag differs from the server's real "+task" so a test
+// fails if the CLI builds the address instead of printing the one it was sent.
+func taskProfileBody(enabled bool) string {
+	return fmt.Sprintf(`{"data":{"id":"u1","inbound_email_address":"jane.k3f9qzab@m.example.test","inbound_task_email_address":"jane.k3f9qzab+as-sent@m.example.test","inbound_email_enabled":%t}}`, enabled)
+}
+
+// rowHas reports whether one line of a rendered table holds both the label and
+// the value, so an address printed on the wrong row does not count.
+func rowHas(out, label, value string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "│ "+label+" ") && strings.Contains(line, " "+value+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// The task address is a second row while mail is on, and is not shown while it
+// is off: it shares the switch, and only the note address is kept on display.
+func TestInboundEmailCardShowsTaskAddressOnlyWhileOn(t *testing.T) {
+	cases := []struct {
+		name, call, sub string
+		enabled         bool
+	}{
+		{"show on", "GET /api/v1/profile", "show", true},
+		{"show off", "GET /api/v1/profile", "show", false},
+		{"enable", "PUT /api/v1/profile", "enable", true},
+		{"disable", "PUT /api/v1/profile", "disable", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{tc.call: {Status: 200, Body: taskProfileBody(tc.enabled)}})
+			out, err := runCLI(t, m, "profile", "inbound-email", tc.sub)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.sub, err)
+			}
+			if !rowHas(out, "Address", "jane.k3f9qzab@m.example.test") {
+				t.Errorf("note address missing from its row:\n%s", out)
+			}
+			if rowHas(out, "Tasks", "jane.k3f9qzab+as-sent@m.example.test") != tc.enabled {
+				t.Errorf("task address on its row = %v, want %v:\n%s", !tc.enabled, tc.enabled, out)
+			}
+			// While off, the user must learn that task mail is dropped as well.
+			if strings.Contains(out, "or to your task address is dropped") == tc.enabled {
+				t.Errorf("task-mail-dropped note = %v, want %v:\n%s", tc.enabled, !tc.enabled, out)
+			}
+			for _, want := range []string{"Tasks", "+as-sent@", "!tomorrow"} {
+				if strings.Contains(out, want) != tc.enabled {
+					t.Errorf("contains %q = %v, want %v:\n%s", want, !tc.enabled, tc.enabled, out)
+				}
+			}
+		})
+	}
+}
+
+// A server that sends no task address, or a blank one, must add nothing to the
+// output: no row, no hint, no error.
+func TestInboundEmailOmitsTaskRowWhenServerSendsNone(t *testing.T) {
+	for name, extra := range map[string]string{
+		"absent": "",
+		"null":   `,"inbound_task_email_address":null`,
+		"blank":  `,"inbound_task_email_address":""`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/profile":                      {Status: 200, Body: `{"data":{"inbound_email_address":"jane.k3f9qzab@m.example.test","inbound_email_enabled":true` + extra + `}}`},
+				"POST /api/v1/profile/inbound-email/reset": {Status: 200, Body: `{"data":{"inbound_email_address":"jane.9xq2mvbr@m.example.test"` + extra + `}}`},
+			})
+			for _, args := range [][]string{{"show"}, {"reset", "--yes"}} {
+				out, err := runCLI(t, m, append([]string{"profile", "inbound-email"}, args...)...)
+				if err != nil {
+					t.Fatalf("%s: %v", args[0], err)
+				}
+				if strings.Contains(strings.ToLower(out), "task") {
+					t.Errorf("%s must not mention tasks:\n%s", args[0], out)
+				}
+			}
+		})
+	}
+}
+
+// Both old addresses die in a rotation, so both replacements must be printed.
+func TestInboundEmailResetRunEPrintsBothAddresses(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"POST /api/v1/profile/inbound-email/reset": {Status: 200, Body: `{"data":{"inbound_email_address":"jane.9xq2mvbr@m.example.test","inbound_task_email_address":"jane.9xq2mvbr+as-sent@m.example.test"}}`},
+	})
+	out, err := runCLI(t, m, "profile", "inbound-email", "reset", "--yes")
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	for label, addr := range map[string]string{
+		"New address":       "jane.9xq2mvbr@m.example.test",
+		"New tasks address": "jane.9xq2mvbr+as-sent@m.example.test",
+	} {
+		if !rowHas(out, label, addr) {
+			t.Errorf("row %q does not hold %q:\n%s", label, addr, out)
+		}
+	}
+	if !strings.Contains(out, "Both addresses rotated") {
+		t.Errorf("output must say both addresses changed:\n%s", out)
+	}
+}
+
+// The prompt is the last chance to stop, so it must say the task address dies too.
+func TestInboundEmailResetWarnsAboutTaskAddress(t *testing.T) {
+	if w := inboundEmailResetConfirmation.Warning; !strings.Contains(w, "task address changes too") {
+		t.Errorf("warning = %q, want it to mention the task address", w)
+	}
+}
+
+// --json passes the server's key through for both commands, even while the
+// switch is off and the table hides the row.
+func TestInboundEmailJSONCarriesTaskAddress(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/profile":                      {Status: 200, Body: taskProfileBody(false)},
+		"POST /api/v1/profile/inbound-email/reset": {Status: 200, Body: `{"data":{"inbound_email_address":"jane.k3f9qzab@m.example.test","inbound_task_email_address":"jane.k3f9qzab+as-sent@m.example.test"}}`},
+	})
+	for _, args := range [][]string{{"show", "--json"}, {"reset", "--yes", "--json"}} {
+		out, err := runCLI(t, m, append([]string{"profile", "inbound-email"}, args...)...)
+		if err != nil {
+			t.Fatalf("%s: %v", args[0], err)
+		}
+		var got struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%s --json is not JSON: %v\n%s", args[0], err, out)
+		}
+		if got.Data["inbound_task_email_address"] != "jane.k3f9qzab+as-sent@m.example.test" {
+			t.Errorf("%s --json task address = %v", args[0], got.Data["inbound_task_email_address"])
+		}
 	}
 }
 

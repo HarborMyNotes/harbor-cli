@@ -598,8 +598,8 @@ and folded stacks in the apps' sidebars; off by default). Turn a switch off with
 | `harbor profile confirm-email` | Confirm a staged email change | `--token` |
 | `harbor profile set-avatar` | Avatar from an uploaded image | `--hash` |
 | `harbor profile remove-avatar` | Remove avatar | |
-| `harbor profile inbound-email show` | Show the email-to-note address + on/off | |
-| `harbor profile inbound-email reset` | Rotate it (old address dies at once) | `--yes` (required in `--json`/non-interactive) |
+| `harbor profile inbound-email show` | Show the email-to-note address, the task address (`Tasks`, while on) + on/off | |
+| `harbor profile inbound-email reset` | Rotate both (old addresses die at once); prints the new ones | `--yes` (required in `--json`/non-interactive) |
 | `harbor profile inbound-email enable` | Start accepting mail | |
 | `harbor profile inbound-email disable` | Stop accepting mail (address kept) | |
 
@@ -611,6 +611,13 @@ ignored, never created). Both tokens work anywhere in the subject or body. The
 address is a bearer secret — anyone holding it can create notes in the account,
 and revoking a token does not revoke it — so never echo it into logs or shared
 output; `reset` is the revocation path.
+
+**Email to tasks.** Mail to the task address (`inbound_task_email_address` in
+`--json`: the same address with `+task` before the `@`) becomes a task instead:
+subject → title, body → details, attachments not kept. The first `!today`,
+`!tomorrow`, weekday (`!friday` / `!fri`) or `!YYYY-MM-DD` in the subject, then the
+body, sets the due date. It shares the address's switch, reset and secrecy. Use it
+as printed; an older server sends none, and then no `Tasks` row shows.
 
 ---
 

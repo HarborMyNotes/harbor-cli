@@ -203,21 +203,33 @@ placed anywhere in the subject or body, steer where it lands:
   #tag        apply an existing tag (repeatable) — unknown tags are ignored,
               never created
 
-Treat the address like a password: anyone holding it can create notes in your
-account, and revoking a token does not take that away. If it leaks, rotate it
-with 'harbor profile inbound-email reset'.`,
+Mail to your task address (the same address with +task before the @) becomes a
+task instead: the subject becomes the title and the body becomes the details.
+Attachments are not kept. The first of these tokens sets the due date (the
+subject is read before the body):
+
+  !today, !tomorrow   that day
+  !friday or !fri     the next one, counting today (any weekday)
+  !2026-12-31         that date
+
+One switch ('enable' / 'disable') and one 'reset' cover both addresses.
+
+Treat both addresses like a password: anyone holding one can create notes and
+tasks in your account, and revoking a token does not take that away. If one
+leaks, rotate both with 'harbor profile inbound-email reset'.`,
 }
 
 // profileInboundEmailShowCmd shows the address and whether it accepts mail.
 var profileInboundEmailShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "Show your email-to-note address and whether it is on",
-	Long: `Show your private email-to-note address.
+	Short: "Show your email-to-note and task addresses and whether they are on",
+	Long: `Show your private email-to-note address, and the task address under it.
 
-The address is shown whether or not it is turned on — switching it off drops
-incoming mail but keeps the address, so turning it back on restores the same
-one. With --json this prints the whole profile response (the address lives at
-.data.inbound_email_address).`,
+The email-to-note address is shown whether or not it is turned on — switching it
+off drops incoming mail but keeps the address, so turning it back on restores the
+same one. The task address shares that switch and is shown only while it is on.
+With --json this prints the whole profile response (the addresses live at
+.data.inbound_email_address and .data.inbound_task_email_address).`,
 	Example: `  harbor profile inbound-email show
   harbor profile inbound-email show --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -243,12 +255,12 @@ one. With --json this prints the whole profile response (the address lives at
 // confirmation or --yes.
 var profileInboundEmailResetCmd = &cobra.Command{
 	Use:   "reset",
-	Short: "Rotate your email-to-note address (the old one stops working at once)",
-	Long: `Rotate your email-to-note address.
+	Short: "Rotate your email-to-note and task addresses (the old ones stop working at once)",
+	Long: `Rotate your email-to-note address. Your task address changes with it.
 
 The random half of the address is regenerated and the recognizable slug is kept,
-so the new address still looks like yours. THE OLD ADDRESS STOPS WORKING
-IMMEDIATELY — anything still forwarding mail to it is dropped, so update your
+so the new address still looks like yours. THE OLD ADDRESSES STOP WORKING
+IMMEDIATELY — anything still forwarding mail to them is dropped, so update your
 forwarding rules and contacts afterwards.
 
 Your on/off setting is not touched: rotating a disabled address leaves it
@@ -274,14 +286,15 @@ disabled. You will be asked to confirm by typing "yes" unless you pass --yes; in
 		// withholding the replacement would leave them with no working address
 		// and no idea what happened. In --json the raw response still goes to
 		// stdout so the caller keeps whatever came back.
-		addr, ok := inboundEmailAddress(parseJSON(client.UnwrapData(data)))
+		p := parseJSON(client.UnwrapData(data))
+		addr, ok := inboundEmailAddress(p)
 		if !ok || addr == "" {
 			if jsonOutput {
 				printResult(data, func([]byte) {})
 			}
 			return errInboundEmailResetUnreadable
 		}
-		printResult(data, func([]byte) { renderInboundEmailReset(addr) })
+		printResult(data, func([]byte) { renderInboundEmailReset(addr, inboundTaskEmailAddress(p)) })
 		return nil
 	},
 }
@@ -289,8 +302,8 @@ disabled. You will be asked to confirm by typing "yes" unless you pass --yes; in
 // profileInboundEmailEnableCmd starts accepting mail at the address again.
 var profileInboundEmailEnableCmd = &cobra.Command{
 	Use:     "enable",
-	Short:   "Start accepting mail at your email-to-note address",
-	Long:    "Turn the address on. You get back the same address you had before — disabling never changed or cleared it.",
+	Short:   "Start accepting mail at your email-to-note and task addresses",
+	Long:    "Turn the address on, and your task address with it. You get back the same address you had before — disabling never changed or cleared it.",
 	Example: "  harbor profile inbound-email enable",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return setInboundEmailEnabled(true)
@@ -300,8 +313,8 @@ var profileInboundEmailEnableCmd = &cobra.Command{
 // profileInboundEmailDisableCmd stops mail to the address without giving it up.
 var profileInboundEmailDisableCmd = &cobra.Command{
 	Use:     "disable",
-	Short:   "Stop accepting mail at your email-to-note address",
-	Long:    "Turn the address off. Mail sent to it is dropped while it is off, but the address is kept — 'enable' restores the same one. To make the old address unusable instead, use 'reset'.",
+	Short:   "Stop accepting mail at your email-to-note and task addresses",
+	Long:    "Turn the address off, and your task address with it. Mail sent to either is dropped while it is off, but the address is kept — 'enable' restores the same one. To make the old address unusable instead, use 'reset'.",
 	Example: "  harbor profile inbound-email disable",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return setInboundEmailEnabled(false)
@@ -349,7 +362,7 @@ func inboundEmailProfile(data []byte) (map[string]any, error) {
 // inboundEmailResetConfirmation is what `harbor profile inbound-email reset`
 // asks before it rotates the address out from under whoever was mailing it.
 var inboundEmailResetConfirmation = registerConfirmation("harbor profile inbound-email reset", confirmation{
-	Warning:     "This rotates your email-to-note address. The old address stops working IMMEDIATELY and mail sent to it will be dropped.",
+	Warning:     "This rotates your email-to-note address. Your task address changes too. The old addresses stop working IMMEDIATELY and mail sent to them will be dropped.",
 	Prompt:      `Type "yes" to confirm: `,
 	Affirmative: "yes",
 	Unattended:  "refusing to rotate your email-to-note address without confirmation — pass --yes",
@@ -387,6 +400,14 @@ func inboundEmailAddress(p map[string]any) (string, bool) {
 	return str(p, "inbound_email_address"), true
 }
 
+// inboundTaskEmailAddress pulls the address that turns mail into a task out of a
+// profile or reset response. It is "" when the server sent none, which callers
+// render as nothing at all: the address is the server's to compose, so it is
+// never derived here from the email-to-note address.
+func inboundTaskEmailAddress(p map[string]any) string {
+	return str(p, "inbound_task_email_address")
+}
+
 // inboundAddressDisplay renders the address for a human. When the switch is off
 // the address is struck through and badged rather than hidden — it is still the
 // account's address, just inactive, which is how the web Settings card shows it.
@@ -403,29 +424,50 @@ func inboundAddressDisplay(addr string, enabled bool) string {
 // renderInboundEmailCard renders the email-to-note card from an already-parsed
 // and already-gated profile object (GET /profile, or the PUT that just toggled
 // the switch). The address is always shown; the state is spelled out in words so
-// it survives --no-color and pipes, where the strikethrough does not.
+// it survives --no-color and pipes, where the strikethrough does not. The task
+// address has no switch of its own, so its row goes away while the switch is off
+// and the closing line says that its mail is dropped too.
 func renderInboundEmailCard(p map[string]any) {
 	addr, _ := inboundEmailAddress(p)
 	enabled := boolean(p, "inbound_email_enabled")
-	printKV([][2]string{
-		{"Address", inboundAddressDisplay(addr, enabled)},
-		{"Status", onOff(enabled)},
-	})
+	taskAddr := inboundTaskEmailAddress(p)
+	showTasks := enabled && taskAddr != ""
+	pairs := [][2]string{{"Address", inboundAddressDisplay(addr, enabled)}}
+	if showTasks {
+		pairs = append(pairs, [2]string{"Tasks", taskAddr})
+	}
+	printKV(append(pairs, [2]string{"Status", onOff(enabled)}))
 	if enabled {
 		fmt.Println(dim("Forward mail here to create notes. Add @Notebook or #tag in the subject or body to steer where it lands."))
+		if showTasks {
+			fmt.Println(dim("Forward mail to the Tasks address to create tasks. The subject becomes the task. Add !tomorrow or !friday for a due date."))
+		}
 		return
 	}
-	fmt.Println(dim("Mail sent to this address is dropped while it is off. Run 'harbor profile inbound-email enable' to start accepting it again."))
+	dropped := "Mail sent to this address"
+	if taskAddr != "" {
+		dropped += " or to your task address"
+	}
+	fmt.Println(dim(dropped + " is dropped while it is off. Run 'harbor profile inbound-email enable' to start accepting it again."))
 }
 
 // renderInboundEmailReset renders the rotation result. The response carries the
-// new address only — a reset deliberately leaves the on/off switch alone — so
+// new addresses only — a reset deliberately leaves the on/off switch alone — so
 // this says the setting is unchanged rather than implying the address is live.
 // It is only reached with an address in hand: see errInboundEmailResetUnreadable.
-func renderInboundEmailReset(addr string) {
-	fmt.Println("Address rotated. The old address stops working immediately.")
-	printKV([][2]string{{"New address", bold(addr)}})
-	fmt.Println(dim("Your on/off setting is unchanged. Update anything that forwards mail to the old address."))
+// taskAddr is "" when the server sent no task address, and then gets no row.
+func renderInboundEmailReset(addr, taskAddr string) {
+	headline := "Address rotated. The old address stops working immediately."
+	followUp := "Your on/off setting is unchanged. Update anything that forwards mail to the old address."
+	pairs := [][2]string{{"New address", bold(addr)}}
+	if taskAddr != "" {
+		headline = "Both addresses rotated. The old ones stop working immediately."
+		followUp = "Your on/off setting is unchanged. Update anything that forwards mail to the old addresses."
+		pairs = append(pairs, [2]string{"New tasks address", bold(taskAddr)})
+	}
+	fmt.Println(headline)
+	printKV(pairs)
+	fmt.Println(dim(followUp))
 }
 
 // mapProfileError gives friendly messages for profile-specific codes.
