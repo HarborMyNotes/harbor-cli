@@ -48,7 +48,8 @@ func (c *Client) SetInboundEmailEnabled(enabled bool) ([]byte, error) {
 // the random token half while preserving the human-readable slug. The old
 // address stops resolving immediately, so this is the revocation path for an
 // address that leaked. Takes no body and does not change the on/off switch.
-// Returns { "data": { "inbound_email_address": "…" } }.
+// The task address is built from the same token, so it changes too. Returns
+// { "data": { "inbound_email_address": "…", "inbound_task_email_address": "…" } }.
 func (c *Client) ResetInboundEmail() ([]byte, error) {
 	return c.doPost("/profile/inbound-email/reset", nil)
 }
