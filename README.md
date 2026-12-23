@@ -252,7 +252,7 @@ See `harbor search --help`.
 |---|---|
 | `harbor profile get/update/change-password/…` | Manage your profile. |
 | `harbor sessions list/revoke/revoke-others/revoke-all` | Manage login sessions. |
-| `harbor settings get/set` | Account preferences. `--week-start auto\|sunday\|monday` sets the first day of the week in the apps' calendars; `auto` (the default) picks it from your timezone. `--paper-size auto\|letter\|legal\|a3\|a4\|a5\|b5` sets the page size of every PDF; `auto` (the default) picks Letter or A4 from your timezone. `--offline-icons-on-shortcuts-and-stacks` adds the offline icon to Shortcuts and folded stacks in the apps (off by default). |
+| `harbor settings get/set` | Account preferences. `--week-start auto\|sunday\|monday` sets the first day of the week in the apps' calendars; `auto` (the default) picks it from your timezone. `--paper-size auto\|letter\|legal\|a3\|a4\|a5\|b5` sets the page size of every PDF; `auto` (the default) picks Letter or A4 from your timezone. `--offline-icons-on-shortcuts-and-stacks` adds the offline icon to Shortcuts and folded stacks in the apps (off by default). `--editor-line-length narrow\|medium\|wide\|full` (default `full`), `--editor-line-spacing compact\|normal\|relaxed\|double` (default `normal`), `--editor-paragraph-spacing none\|small\|medium\|large` (default `none`) and `--editor-bottom-space none\|small\|medium\|large` (default `small`) lay out the note editor in the apps. |
 | `harbor usage` | Usage against your plan's limits (notes, notebooks, tags, files, tasks; `∞` = unlimited). |
 | `harbor plan` / `harbor plan list` | Your current plan, and the plans on offer. Upgrading happens in the web app. |
 | `harbor support` | Contact Harbor support (category, subject, message, attachments). |

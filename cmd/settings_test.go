@@ -30,6 +30,9 @@ func settingsTestCmd() *cobra.Command {
 	c.Flags().Bool("offline-icons-on-shortcuts-and-stacks", false, "")
 	c.Flags().Int("editor-font-size", 0, "")
 	c.Flags().String("editor-font-family", "", "")
+	for _, pref := range settingsLayoutPrefs {
+		c.Flags().String(pref.flag, "", "")
+	}
 	c.Flags().Bool("editor-spellcheck", false, "")
 	c.Flags().Int("editor-autosave", 0, "")
 	c.Flags().Bool("editor-show-word-count", false, "")
@@ -108,7 +111,7 @@ func TestSettingsBuildSetBodyPartial(t *testing.T) {
 	if len(editor) != 1 || editor["font_size"] != 16+2 {
 		t.Errorf("editor_prefs = %v, want only {font_size:18}", editor)
 	}
-	for _, k := range []string{"font_family", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "inline_tags", "slash_anywhere", "checked_color", "note_date"} {
+	for _, k := range []string{"font_family", "line_length", "line_spacing", "paragraph_spacing", "bottom_space", "spellcheck", "autosave_seconds", "show_word_count", "show_list_guides", "hide_checked", "inline_tags", "slash_anywhere", "checked_color", "note_date"} {
 		if _, ok := editor[k]; ok {
 			t.Errorf("editor_prefs.%s should be absent, got %v", k, editor)
 		}
@@ -1041,6 +1044,165 @@ func TestDisplaySettingsWeekStart(t *testing.T) {
 				t.Errorf("row %d should come right after \"Timezone\" (row %d):\n%s", row, zone, out)
 			}
 		})
+	}
+}
+
+// layoutPrefCases spells out the four layout settings as the server documents them.
+// It repeats settingsLayoutPrefs on purpose: a wrong key, step or default in that
+// table must fail here.
+var layoutPrefCases = []struct {
+	flag, key, label, def string
+	steps                 []string
+}{
+	{"--editor-line-length", "line_length", "Line length", "full", []string{"narrow", "medium", "wide", "full"}},
+	{"--editor-line-spacing", "line_spacing", "Line spacing", "normal", []string{"compact", "normal", "relaxed", "double"}},
+	{"--editor-paragraph-spacing", "paragraph_spacing", "Paragraph spacing", "none", []string{"none", "small", "medium", "large"}},
+	{"--editor-bottom-space", "bottom_space", "Space at the bottom", "small", []string{"none", "small", "medium", "large"}},
+}
+
+// TestSettingsSetLayoutWireBody runs the real 'settings set' against a mock API
+// and pins the exact PUT body: each flag sends only its own key, in the lowercase
+// spelling the server accepts.
+func TestSettingsSetLayoutWireBody(t *testing.T) {
+	type wireCase struct {
+		name string
+		args []string
+		want string
+	}
+	cases := []wireCase{
+		{"not passed sends nothing for them", []string{"--editor-font-size", "18"}, `{"editor_prefs":{"font_size":18}}`},
+		{"all four together",
+			[]string{"--editor-line-length", "narrow", "--editor-line-spacing", "double", "--editor-paragraph-spacing", "large", "--editor-bottom-space", "none"},
+			`{"editor_prefs":{"bottom_space":"none","line_length":"narrow","line_spacing":"double","paragraph_spacing":"large"}}`},
+	}
+	for _, p := range layoutPrefCases {
+		for _, step := range p.steps {
+			want := `{"editor_prefs":{"` + p.key + `":"` + step + `"}}`
+			cases = append(cases,
+				wireCase{p.flag + " " + step, []string{p.flag, step}, want},
+				wireCase{p.flag + " " + step + ", case and spaces", []string{p.flag, " " + strings.ToUpper(step) + " "}, want},
+			)
+		}
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newAPIMock(t, map[string]mockReply{
+				"GET /api/v1/settings": settingsSavedReply,
+				"PUT /api/v1/settings": {Status: 200, Body: `{"data":{"editor_prefs":{}}}`},
+			})
+			args := append([]string{"settings", "set"}, tc.args...)
+			if _, err := runCLI(t, m, args...); err != nil {
+				t.Fatalf("settings set: %v", err)
+			}
+			if got := m.rawBodyOf(t, "PUT /api/v1/settings"); got != tc.want {
+				t.Errorf("body = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSettingsSetLayoutRefused verifies a value the server would refuse fails in
+// the CLI with that flag's allowed list, and that no request is made, not even
+// when it sits beside a valid flag.
+func TestSettingsSetLayoutRefused(t *testing.T) {
+	for _, p := range layoutPrefCases {
+		// "default", "1.5" and "x-large" are near misses; "auto" is a step of other flags.
+		for _, value := range []string{"", " ", "default", "auto", "1.5", "x-large", "null", p.steps[0] + "," + p.steps[1]} {
+			t.Run(p.flag+" "+value, func(t *testing.T) {
+				m := newAPIMock(t, map[string]mockReply{})
+				_, err := runCLI(t, m, "settings", "set", "--theme", "dark", p.flag, value)
+				if err == nil {
+					t.Fatalf("%s %q should be refused", p.flag, value)
+				}
+				if want := p.flag + " must be one of " + strings.Join(p.steps, "|"); err.Error() != want {
+					t.Errorf("error = %q, want %q", err, want)
+				}
+				if calls := m.calls(); len(calls) != 0 {
+					t.Errorf("a refused value must not reach the server, got %v", calls)
+				}
+			})
+		}
+	}
+}
+
+// TestSettingsSetLayoutServerRefusal verifies that when the server refuses a value
+// anyway, its 422 message reaches the person naming the field.
+func TestSettingsSetLayoutServerRefusal(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/settings": settingsSavedReply,
+		"PUT /api/v1/settings": {Status: 422, Body: `{"error":{"code":"validation_failed","message":"validation failed","details":{"editor_prefs.line_spacing":"must be one of compact, normal, relaxed, double"},"request_id":"req_test"}}`},
+	})
+	_, err := runCLI(t, m, "settings", "set", "--editor-line-spacing", "relaxed")
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want an *client.APIError", err)
+	}
+	errOut := captureStderr(t, func() { renderError(err) })
+	if !strings.Contains(errOut, "editor_prefs.line_spacing: must be one of compact, normal, relaxed, double") {
+		t.Errorf("the server's message is missing:\n%s", errOut)
+	}
+}
+
+// TestSettingsSetLayoutHelp verifies each flag's help names every step and the
+// default, and that the long help marks the same default, since the help is where a
+// person learns the allowed values.
+func TestSettingsSetLayoutHelp(t *testing.T) {
+	long := strings.Join(strings.Fields(settingsSetCmd.Long), " ")
+	for _, p := range layoutPrefCases {
+		f := settingsSetCmd.Flags().Lookup(strings.TrimPrefix(p.flag, "--"))
+		if f == nil {
+			t.Errorf("%s is not registered", p.flag)
+			continue
+		}
+		for _, want := range append([]string{"default " + p.def}, p.steps...) {
+			if !strings.Contains(f.Usage, want) {
+				t.Errorf("%s help %q does not name %q", p.flag, f.Usage, want)
+			}
+		}
+		_, about, _ := strings.Cut(long, p.flag+" ")
+		before, _, marked := strings.Cut(about, " (the default")
+		if !marked || !strings.HasSuffix(before, " "+p.def) {
+			t.Errorf("the long help should mark %q as the default of %s:\n%s", p.def, p.flag, settingsSetCmd.Long)
+		}
+	}
+}
+
+// TestDisplaySettingsLayout verifies the four layout rows show the stored step,
+// read a missing or null value as the default, show a step only a newer server knows
+// as sent, and sit together under Editor after the font rows, in the apps' order.
+func TestDisplaySettingsLayout(t *testing.T) {
+	for _, p := range layoutPrefCases {
+		editors := map[string]string{
+			`{}`:                         p.def,
+			`{"` + p.key + `":null}`:     p.def,
+			`{"` + p.key + `":"newest"}`: "newest",
+		}
+		for _, step := range p.steps {
+			editors[`{"`+p.key+`":"`+step+`"}`] = step
+		}
+		for editor, want := range editors {
+			t.Run(p.label+" "+editor, func(t *testing.T) {
+				data := []byte(`{"data":{"theme":"system","editor_prefs":` + editor + `}}`)
+				out := captureStdout(t, func() { displaySettings(data) })
+				if got := settingsRowValue(t, out, p.label); got != want {
+					t.Errorf("value = %q, want %q:\n%s", got, want, out)
+				}
+			})
+		}
+	}
+
+	out := captureStdout(t, func() { displaySettings([]byte(`{"data":{"editor_prefs":{}}}`)) })
+	lines := strings.Split(out, "\n")
+	first := -1
+	for i, l := range lines {
+		if strings.Contains(l, "Font family") {
+			first = i + 1
+		}
+	}
+	for i, p := range layoutPrefCases {
+		if first == -1 || first+i >= len(lines) || !strings.HasPrefix(lines[first+i], "│   "+p.label) {
+			t.Errorf("%q should be row %d after \"Font family\":\n%s", p.label, i+1, out)
+		}
 	}
 }
 
