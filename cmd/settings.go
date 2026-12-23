@@ -87,6 +87,18 @@ The default notebook is handled three ways:
 default (Harbor's accent color) or grey. Print, exports and shared pages always use the
 default.
 
+Four settings lay out the note editor in the apps. They change only how your notes
+look to you, never the notes, shared pages or exports. Printing from an app follows
+the line and paragraph spacing, not the other two:
+  --editor-line-length        how wide the text can get: narrow, medium, wide or
+                              full (the default, no limit); phones ignore it
+  --editor-line-spacing       space between lines: compact, normal (the default),
+                              relaxed or double
+  --editor-paragraph-spacing  extra space after each paragraph: none (the default),
+                              small, medium or large
+  --editor-bottom-space       room under a note's last line: none, small (the
+                              default), medium or large
+
 --editor-inline-tags turns the "Tag with #" setting on (the default) or off. When it
 is off, typing # in a note in the apps no longer opens the tag list, and a closing #
 no longer makes a tag. Tags already in your notes stay.
@@ -115,6 +127,8 @@ folded stacks in the apps' sidebars. It is off by default.
 The security-email preference cannot be disabled, so there is no flag for it.`,
 	Example: `  harbor settings set --theme dark
   harbor settings set --editor-font-size 18 --editor-show-word-count
+  harbor settings set --editor-line-length medium --editor-line-spacing relaxed
+  harbor settings set --editor-paragraph-spacing small --editor-bottom-space large
   harbor settings set --editor-show-list-guides=false
   harbor settings set --editor-hide-checked
   harbor settings set --editor-inline-tags=false
@@ -249,6 +263,16 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 	editor := map[string]any{}
 	addIntIfChanged(cmd, editor, "editor-font-size", "font_size")
 	addStringIfChanged(cmd, editor, "editor-font-family", "font_family")
+	for _, pref := range settingsLayoutPrefs {
+		if !cmd.Flags().Changed(pref.flag) {
+			continue
+		}
+		step, err := pref.parse(stringFlag(cmd, pref.flag))
+		if err != nil {
+			return nil, err
+		}
+		editor[pref.key] = step
+	}
 	addBoolIfChanged(cmd, editor, "editor-spellcheck", "spellcheck")
 	addIntIfChanged(cmd, editor, "editor-autosave", "autosave_seconds")
 	addBoolIfChanged(cmd, editor, "editor-show-word-count", "show_word_count")
@@ -275,6 +299,77 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 	}
 
 	return body, nil
+}
+
+// settingsLayoutPref is one of the note editor's layout settings: a named step
+// stored as a string under editor_prefs.
+type settingsLayoutPref struct {
+	flag  string   // the 'settings set' flag, without the dashes
+	key   string   // the key under editor_prefs
+	label string   // the row label the apps show
+	usage string   // the flag's help text
+	steps []string // the values the server accepts; it answers anything else with a 422
+	def   string   // what the server means by a missing key
+}
+
+// settingsLayoutPrefs are the layout settings, in the order the apps list them.
+var settingsLayoutPrefs = []settingsLayoutPref{
+	{
+		flag:  "editor-line-length",
+		key:   "line_length",
+		label: "Line length",
+		usage: "How wide the text in a note can get: narrow, medium, wide, or full (default full)",
+		steps: []string{"narrow", "medium", "wide", "full"},
+		def:   "full",
+	},
+	{
+		flag:  "editor-line-spacing",
+		key:   "line_spacing",
+		label: "Line spacing",
+		usage: "Space between lines: compact, normal, relaxed, or double (default normal)",
+		steps: []string{"compact", "normal", "relaxed", "double"},
+		def:   "normal",
+	},
+	{
+		flag:  "editor-paragraph-spacing",
+		key:   "paragraph_spacing",
+		label: "Paragraph spacing",
+		usage: "Extra space after each paragraph: none, small, medium, or large (default none)",
+		steps: []string{"none", "small", "medium", "large"},
+		def:   "none",
+	},
+	{
+		flag:  "editor-bottom-space",
+		key:   "bottom_space",
+		label: "Space at the bottom",
+		usage: "Room under a note's last line: none, small, medium, or large (default small)",
+		steps: []string{"none", "small", "medium", "large"},
+		def:   "small",
+	},
+}
+
+// parse checks a flag value before any request, so a typo fails with the allowed
+// list. Case and outer spaces are forgiven because the server only takes the
+// lowercase spelling.
+func (p settingsLayoutPref) parse(value string) (string, error) {
+	step := strings.ToLower(strings.TrimSpace(value))
+	for _, valid := range p.steps {
+		if step == valid {
+			return step, nil
+		}
+	}
+	return "", fmt.Errorf("--%s must be one of %s", p.flag, strings.Join(p.steps, "|"))
+}
+
+// row renders the setting's 'settings get' row, with the step as the server sent it,
+// so one this build does not know still shows. A missing value reads as the default,
+// because that is what the server means by it.
+func (p settingsLayoutPref) row(editor map[string]any) [2]string {
+	step := str(editor, p.key)
+	if step == "" {
+		step = p.def
+	}
+	return [2]string{"  " + p.label, step}
 }
 
 // settingsCheckedColors are the values the server accepts for
@@ -375,6 +470,11 @@ func displaySettings(data []byte) {
 			[2]string{dim("Editor"), ""},
 			[2]string{"  Font size", str(e, "font_size")},
 			[2]string{"  Font family", str(e, "font_family")},
+		)
+		for _, pref := range settingsLayoutPrefs {
+			pairs = append(pairs, pref.row(e))
+		}
+		pairs = append(pairs,
 			[2]string{"  Spellcheck", boolMark(boolean(e, "spellcheck"))},
 			[2]string{"  Autosave (seconds)", str(e, "autosave_seconds")},
 			[2]string{"  Show word count", boolMark(boolean(e, "show_word_count"))},
@@ -460,6 +560,9 @@ func init() {
 	// set — editor preferences.
 	settingsSetCmd.Flags().Int("editor-font-size", 0, "Editor font size (10–32)")
 	settingsSetCmd.Flags().String("editor-font-family", "", "Editor font family: sans, serif, or mono")
+	for _, pref := range settingsLayoutPrefs {
+		settingsSetCmd.Flags().String(pref.flag, "", pref.usage)
+	}
 	settingsSetCmd.Flags().Bool("editor-spellcheck", false, "Enable editor spellcheck")
 	settingsSetCmd.Flags().Int("editor-autosave", 0, "Editor autosave interval in seconds (1–60)")
 	settingsSetCmd.Flags().Bool("editor-show-word-count", false, "Show the editor word count")

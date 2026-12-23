@@ -561,6 +561,14 @@ timezone (a line on stderr says so); pass `--timezone` to choose another, or
 `--clear-default-notebook`, `--default-sort`, `--locale`, `--timezone`,
 `--email-product-news`, `--email-reminders`, `--push-reminders`,
 `--editor-font-size`, `--editor-font-family sans\|serif\|mono`,
+`--editor-line-length narrow\|medium\|wide\|full` (how wide the text in a note can
+get; default `full`, no limit; phones ignore it), `--editor-line-spacing
+compact\|normal\|relaxed\|double` (default `normal`), `--editor-paragraph-spacing
+none\|small\|medium\|large` (extra space after each paragraph; default `none`),
+`--editor-bottom-space none\|small\|medium\|large` (room under a note's last line;
+default `small`) — these four change only how notes look in the account's own
+apps, never the notes, shared pages or exports (printing from an app follows the
+line and paragraph spacing, not the other two),
 `--editor-autosave`, `--editor-spellcheck`, `--editor-show-word-count`,
 `--editor-show-list-guides`, `--editor-hide-checked` (hide ticked checklist
 items in the note editor; they stay in the note, and `notes get` and exports
