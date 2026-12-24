@@ -6,9 +6,11 @@ package client
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -80,12 +82,20 @@ type serverReply struct {
 // named returns a pointer to name, for serverReply.name.
 func named(name string) *string { return &name }
 
+// sentRequest is everything about a request that sending it again must not
+// change: all of it but the server name.
+type sentRequest struct {
+	Method, URI, Body string
+	Header            http.Header
+}
+
 // serverStub is a stub API that records the X-Harbor-Server header of every
 // request and answers from a queue of replies, repeating the last one.
 type serverStub struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	sent    []string // the X-Harbor-Server each request carried ("" = none)
+	seen    []sentRequest
 	replies []serverReply
 }
 
@@ -94,8 +104,12 @@ func newServerStub(t *testing.T, replies ...serverReply) *serverStub {
 	t.Helper()
 	s := &serverStub{replies: replies}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		header := r.Header.Clone()
+		header.Del("X-Harbor-Server")
 		s.mu.Lock()
 		s.sent = append(s.sent, r.Header.Get("X-Harbor-Server"))
+		s.seen = append(s.seen, sentRequest{r.Method, r.RequestURI, string(body), header})
 		reply := s.replies[0]
 		if len(s.replies) > 1 {
 			s.replies = s.replies[1:]
@@ -116,6 +130,23 @@ func (s *serverStub) headers() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.sent...)
+}
+
+// requests returns the requests the stub has received so far.
+func (s *serverStub) requests() []sentRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]sentRequest(nil), s.seen...)
+}
+
+// wrongServerBody is the error body of a 421 from a server that does not hold
+// the account.
+const wrongServerBody = `{"error":{"code":"wrong_server","message":"This request reached the wrong server."}}`
+
+// wrongServer is that 421 as a stub reply. It names the server that refused,
+// which the client must never learn.
+func wrongServer() serverReply {
+	return serverReply{status: 421, name: named("server-wrong"), body: wrongServerBody}
 }
 
 // transportCase is one way the client sends a request to the API.
@@ -139,7 +170,7 @@ func apiTransports() []transportCase {
 		{"doPut", func(c *Client) error { _, e := c.doPut("/notes/n1/tags/t1", nil); return e }},
 		{"doDelete", func(c *Client) error { _, e := c.doDelete("/notes/n1", nil); return e }},
 		{"doMultipart", func(c *Client) error {
-			_, e := c.doMultipart("/files/upload", nil, "file", "a.txt", strings.NewReader(""))
+			_, e := c.doMultipart("/files/upload", nil, "file", "a.txt", strings.NewReader("file bytes"))
 			return e
 		}},
 		{"doGetRaw", func(c *Client) error {
@@ -319,61 +350,249 @@ func TestValidServerName(t *testing.T) {
 	}
 }
 
-// TestMisdirectedIsANormalErrorAndClearsTheName proves a 421 on every
-// transport is sent once (no retry), comes back as the ordinary *APIError, and
-// clears the name in memory and in the store, so the next request goes
-// without it. The 421's own header is not learned.
-func TestMisdirectedIsANormalErrorAndClearsTheName(t *testing.T) {
-	cases := []transportCase{
-		{"requestWithStatus", func(c *Client) error { _, e := c.doGet("/notes", nil); return e }},
-		{"rawRequest", func(c *Client) error {
-			resp, e := c.doGetRaw("/files/abc/raw", nil)
-			if e == nil {
-				resp.Body.Close()
-			}
-			return e
-		}},
-		{"rawPostWithRefresh", func(c *Client) error {
-			resp, e := c.ExportENEX("nb1", nil, false)
-			if e == nil {
-				resp.Body.Close()
-			}
-			return e
-		}},
-	}
-	for _, tc := range cases {
+// TestWrongServerIsSentOnceMoreWithoutTheName proves a 421 wrong_server on every
+// transport is followed by the same request, body included, without the name,
+// and that the name in the second answer is cached and sent from then on.
+func TestWrongServerIsSentOnceMoreWithoutTheName(t *testing.T) {
+	for _, tc := range apiTransports() {
 		t.Run(tc.name, func(t *testing.T) {
-			stub := newServerStub(t,
-				serverReply{status: 421, name: named("app-other"),
-					body: `{"error":{"code":"wrong_server","message":"This request reached the wrong server."}}`},
-				serverReply{status: 200, body: `{}`},
-			)
-			store := useServerStore(t, map[string]string{stub.srv.URL: "app-1"})
-			c := NewClient(stub.srv.URL, "at_x")
+			stub := newServerStub(t, wrongServer(), serverReply{status: 200, name: named("server-b"), body: `{"data":{}}`})
+			base := stub.srv.URL + "/api/v1"
+			store := useServerStore(t, map[string]string{base: "server-a"})
+			c := NewClient(base, "at_x")
 			c.OnUnauthorized = func() (string, bool) {
 				t.Error("a 421 must not trigger a token refresh")
 				return "", false
 			}
 
-			err := tc.call(c)
-			var apiErr *APIError
-			if !errors.As(err, &apiErr) || apiErr.Status != 421 || apiErr.Code != "wrong_server" {
-				t.Fatalf("err = %v, want the 421 wrong_server APIError", err)
+			if err := tc.call(c); err != nil {
+				t.Fatalf("call: %v", err)
 			}
-			if got := stub.headers(); len(got) != 1 || got[0] != "app-1" {
-				t.Fatalf("requests = %q, want exactly one, carrying app-1 (no retry)", got)
+			if got, want := stub.headers(), []string{"server-a", ""}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("X-Harbor-Server per request = %q, want %q", got, want)
 			}
-			if name := store.get(stub.srv.URL); name != "" {
-				t.Errorf("stored name = %q after a 421, want it cleared", name)
+			if seen := stub.requests(); !reflect.DeepEqual(seen[0], seen[1]) {
+				t.Errorf("the second request differs from the first:\n%+v\n%+v", seen[0], seen[1])
+			}
+			// The 421 clears the saved name before the second answer sets it.
+			if want := []string{base + "=", base + "=server-b"}; !reflect.DeepEqual(store.saves, want) {
+				t.Errorf("saves = %q, want %q", store.saves, want)
 			}
 
 			if err := tc.call(c); err != nil {
 				t.Fatalf("next call: %v", err)
 			}
-			if got := stub.headers(); got[1] != "" {
-				t.Errorf("the request after a 421 carried %q, want no header", got[1])
+			if got := stub.headers(); len(got) != 3 || got[2] != "server-b" {
+				t.Errorf("X-Harbor-Server per request = %q, want the next call to send server-b once", got)
 			}
 		})
+	}
+}
+
+// TestSecondWrongServerIsAnError proves a 421 on the second try is returned as
+// the ordinary *APIError after exactly two requests, and leaves no name cached.
+func TestSecondWrongServerIsAnError(t *testing.T) {
+	for _, tc := range apiTransports() {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := newServerStub(t, wrongServer())
+			base := stub.srv.URL + "/api/v1"
+			store := useServerStore(t, map[string]string{base: "server-a"})
+
+			err := tc.call(NewClient(base, "at_x"))
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != 421 || apiErr.Code != "wrong_server" {
+				t.Fatalf("err = %v, want the 421 wrong_server APIError", err)
+			}
+			if got, want := stub.headers(), []string{"server-a", ""}; !reflect.DeepEqual(got, want) {
+				t.Errorf("X-Harbor-Server per request = %q, want %q", got, want)
+			}
+			if name := store.get(base); name != "" {
+				t.Errorf("stored name = %q after a 421, want it cleared", name)
+			}
+		})
+	}
+}
+
+// TestOnlyAWrongServerAnswerIsSentAgain proves every other failure reaches the
+// server once and comes back with its own code: another status, even with the
+// same code, a 421 for another reason, and a 421 to a request that named no
+// server, whose second try would be the same request.
+func TestOnlyAWrongServerAnswerIsSentAgain(t *testing.T) {
+	cases := []struct {
+		name  string
+		sent  string // the cached name
+		reply serverReply
+		code  string
+	}{
+		{"400", "server-a", serverReply{status: 400, body: wrongServerBody}, "wrong_server"},
+		{"401", "server-a", serverReply{status: 401, body: wrongServerBody}, "wrong_server"},
+		{"404", "server-a", serverReply{status: 404, body: wrongServerBody}, "wrong_server"},
+		{"409", "server-a", serverReply{status: 409, body: wrongServerBody}, "wrong_server"},
+		{"429", "server-a", serverReply{status: 429, body: wrongServerBody}, "wrong_server"},
+		{"500", "server-a", serverReply{status: 500, body: wrongServerBody}, "wrong_server"},
+		{"421 with another code", "server-a",
+			serverReply{status: 421, body: `{"error":{"code":"other","message":"No."}}`}, "other"},
+		{"421 without an error body", "server-a", serverReply{status: 421, body: `misdirected`}, "error"},
+		{"421 with no name sent", "", wrongServer(), "wrong_server"},
+	}
+	for _, tc := range cases {
+		for _, tr := range apiTransports() {
+			t.Run(tc.name+"/"+tr.name, func(t *testing.T) {
+				stub := newServerStub(t, tc.reply)
+				base := stub.srv.URL + "/api/v1"
+				useServerStore(t, map[string]string{base: tc.sent})
+
+				err := tr.call(NewClient(base, "at_x"))
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.Status != tc.reply.status || apiErr.Code != tc.code {
+					t.Errorf("err = %#v, want status %d code %s", err, tc.reply.status, tc.code)
+				}
+				if got := stub.headers(); len(got) != 1 || got[0] != tc.sent {
+					t.Errorf("X-Harbor-Server per request = %q, want one request with %q", got, tc.sent)
+				}
+			})
+		}
+	}
+}
+
+// TestTokenRefreshSurvivesWrongServer proves a token refresh that reaches the
+// wrong server still gets its new tokens. The refresh token is single-use, so
+// this also relies on the first try having spent nothing.
+func TestTokenRefreshSurvivesWrongServer(t *testing.T) {
+	stub := newServerStub(t, wrongServer(),
+		serverReply{status: 200, name: named("server-b"), body: `{"access_token":"at_new","refresh_token":"rt_new"}`})
+	useServerStore(t, map[string]string{stub.srv.URL: "server-a"})
+
+	_, tok, err := NewClient(stub.srv.URL, "").RefreshGrant("harbor-cli", "rt_old", "")
+	if err != nil || tok.AccessToken != "at_new" {
+		t.Fatalf("RefreshGrant = %+v, %v, want the new tokens", tok, err)
+	}
+	if seen := stub.requests(); len(seen) != 2 || !strings.Contains(seen[1].Body, "rt_old") {
+		t.Errorf("requests = %+v, want the refresh token sent twice", seen)
+	}
+}
+
+// TestExpiredTokenAfterWrongServerStillRefreshes proves the two retries work
+// together: the second answer's 401 goes through the usual token refresh.
+func TestExpiredTokenAfterWrongServerStillRefreshes(t *testing.T) {
+	stub := newServerStub(t, wrongServer(),
+		serverReply{status: 401, name: named("server-b"), body: `{"error":{"code":"invalid_token","message":"expired"}}`},
+		serverReply{status: 200, body: `{}`})
+	useServerStore(t, map[string]string{stub.srv.URL: "server-a"})
+	c := NewClient(stub.srv.URL, "at_old")
+	c.OnUnauthorized = func() (string, bool) { return "at_new", true }
+
+	if _, err := c.doPost("/notes", map[string]any{"title": "x"}); err != nil {
+		t.Fatalf("doPost: %v", err)
+	}
+	if got, want := stub.headers(), []string{"server-a", "", "server-b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("X-Harbor-Server per request = %q, want %q", got, want)
+	}
+}
+
+// readerFunc is an io.Reader made from a function.
+type readerFunc func(p []byte) (int, error)
+
+// Read calls the function.
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestSecondTryIgnoresANameCachedMeanwhile proves the second try carries no name
+// even when another request caches one after the 421 cleared it. The 421's body
+// does the caching, because it is read between the two tries. It also reads the
+// request body itself, since net/http can rewind one on its own on a reused
+// connection and so hide a body that was not put back.
+func TestSecondTryIgnoresANameCachedMeanwhile(t *testing.T) {
+	const base = "https://api.example.com/api/v1"
+	useServerStore(t, map[string]string{base: "server-a"})
+	c := NewClient(base, "at_x")
+	req, err := http.NewRequest(http.MethodPost, base+"/notes", strings.NewReader("note"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.setCommonHeaders(req)
+
+	var sent, bodies []string
+	resp, err := c.sendAPI(req, func(r *http.Request) (*http.Response, error) {
+		sent = append(sent, r.Header.Get("X-Harbor-Server"))
+		payload, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(payload))
+		if len(sent) > 1 {
+			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+		}
+		body := strings.NewReader(wrongServerBody)
+		return &http.Response{StatusCode: 421, Body: io.NopCloser(readerFunc(func(p []byte) (int, error) {
+			c.setServerName("server-c")
+			return body.Read(p)
+		}))}, nil
+	})
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("sendAPI = %+v, %v, want the 200", resp, err)
+	}
+	if want := []string{"server-a", ""}; !reflect.DeepEqual(sent, want) {
+		t.Errorf("X-Harbor-Server per request = %q, want %q", sent, want)
+	}
+	if want := []string{"note", "note"}; !reflect.DeepEqual(bodies, want) {
+		t.Errorf("body per request = %q, want %q", bodies, want)
+	}
+	if name := c.serverName(); name != "server-c" {
+		t.Errorf("cached name = %q, want server-c left alone", name)
+	}
+}
+
+// TestBodyThatCannotBeReadAgainIsNotResent proves a request whose body is a
+// one-time stream is never sent again with an empty body: the 421 is returned,
+// still readable.
+func TestBodyThatCannotBeReadAgainIsNotResent(t *testing.T) {
+	stub := newServerStub(t, wrongServer())
+	useServerStore(t, map[string]string{stub.srv.URL: "server-a"})
+	c := NewClient(stub.srv.URL, "at_x")
+	req, err := http.NewRequest(http.MethodPost, stub.srv.URL+"/notes", io.NopCloser(strings.NewReader("once")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.setCommonHeaders(req)
+
+	resp, err := c.sendAPI(req, c.apiClient().Do)
+	if err != nil {
+		t.Fatalf("sendAPI: %v", err)
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(resp.Body); err != nil || string(body) != wrongServerBody {
+		t.Errorf("body = %q, %v, want the 421's own", body, err)
+	}
+	if n := len(stub.requests()); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+// TestWrongServerFromAnotherHostIsNotSentAgain proves the rule is for the Harbor
+// API only: storage, and a host the API redirects to, get each request once, and
+// their 421 does not clear the name.
+func TestWrongServerFromAnotherHostIsNotSentAgain(t *testing.T) {
+	other := newServerStub(t, wrongServer())
+	api := httptest.NewServer(http.RedirectHandler(other.srv.URL+"/landing", http.StatusTemporaryRedirect))
+	t.Cleanup(api.Close)
+	store := useServerStore(t, map[string]string{api.URL: "server-a"})
+	c := NewClient(api.URL, "at_x")
+
+	calls := []transportCase{
+		{"download", func(c *Client) error { _, e := c.FetchURL(other.srv.URL + "/obj?sig=1"); return e }},
+		{"import part", func(c *Client) error {
+			_, e := c.UploadImportPart(context.Background(), other.srv.URL+"/part?sig=1", strings.NewReader("x"), 1)
+			return e
+		}},
+		{"redirect", func(c *Client) error { _, e := c.doGet("/go", nil); return e }},
+	}
+	for i, tc := range calls {
+		if err := tc.call(c); err == nil {
+			t.Errorf("%s: want an error", tc.name)
+		}
+		if n := len(other.requests()); n != i+1 {
+			t.Fatalf("%s: the other host has %d requests, want %d", tc.name, n, i+1)
+		}
+	}
+	if name := store.get(api.URL); name != "server-a" {
+		t.Errorf("stored name = %q, want server-a kept", name)
 	}
 }
 

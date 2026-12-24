@@ -259,11 +259,12 @@ func (c *Client) rawPostWithRefresh(fullURL string, body []byte, contentType str
 	}
 	c.setCommonHeaders(req)
 
-	resp, err := c.sendWatched(c.streamClient(), req, false, minWait)
+	resp, err := c.sendAPI(req, func(r *http.Request) (*http.Response, error) {
+		return c.sendWatched(c.streamClient(), r, false, minWait)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
-	c.noteServerName(resp)
 	if succeeded(resp) {
 		c.LastRequestID = resp.Header.Get("X-Request-Id")
 		return resp, nil

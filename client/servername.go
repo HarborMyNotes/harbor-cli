@@ -4,7 +4,9 @@
 package client
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +17,10 @@ import (
 // the last name back on every request so a proxy can route it straight to that
 // server instead of looking the user up.
 const serverHeader = "X-Harbor-Server"
+
+// wrongServerCode is the error code of the 421 a server sends when it does not
+// hold the account and the request named a server.
+const wrongServerCode = "wrong_server"
 
 // maxServerNameLen is the longest server name the client accepts.
 const maxServerNameLen = 64
@@ -102,11 +108,10 @@ func (c *Client) setServerName(name string) {
 }
 
 // noteServerName updates the cache from an API response of any status. A 421
-// means the name was wrong, so it is forgotten and the next request goes
-// without it; the 421's own header names a server that does not hold this
-// user, so it is not learned. Otherwise a valid header replaces the cached
-// name, and a missing or invalid one changes nothing. A response that came from
-// another host after a redirect is ignored.
+// means the name was wrong, so it is forgotten; the 421's own header names a
+// server that does not hold this user, so it is not learned. Otherwise a valid
+// header replaces the cached name, and a missing or invalid one changes nothing.
+// A response that came from another host after a redirect is ignored.
 func (c *Client) noteServerName(resp *http.Response) {
 	if resp == nil || (resp.Request != nil && !c.onAPIOrigin(resp.Request.URL)) {
 		return
@@ -118,6 +123,79 @@ func (c *Client) noteServerName(resp *http.Response) {
 	if name := resp.Header.Get(serverHeader); validServerName(name) {
 		c.setServerName(name)
 	}
+}
+
+// sendAPI makes one Harbor API request through send and updates the cached name
+// from the answer. Every API request goes through it, so all of them follow the
+// same rule for a wrong name.
+//
+// A 421 wrong_server answer to a request that carried a name is sent once more
+// without the name, so the proxy looks up the right server. That is safe for
+// every method: the server refuses before any handler runs, so nothing was done.
+// The second answer is returned whatever it is, and no other answer is ever sent
+// again. The second request is a copy of the first rather than a newly built one,
+// so it cannot pick up a name another request has cached meanwhile.
+func (c *Client) sendAPI(req *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	resp, err := send(req)
+	if err != nil {
+		return nil, err
+	}
+	c.noteServerName(resp)
+	if req.Header.Get(serverHeader) == "" || !c.isWrongServer(resp) {
+		return resp, nil
+	}
+	again, ok := withoutServerName(req)
+	if !ok {
+		return resp, nil
+	}
+	resp.Body.Close()
+
+	resp, err = send(again)
+	if err != nil {
+		return nil, err
+	}
+	c.noteServerName(resp)
+	return resp, nil
+}
+
+// isWrongServer reports whether resp is the API's 421 wrong_server. It puts back
+// what it reads, so the caller can still decode the body. A 421 from another
+// host, reached by a redirect, says nothing about the name.
+func (c *Client) isWrongServer(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusMisdirectedRequest ||
+		(resp.Request != nil && !c.onAPIOrigin(resp.Request.URL)) {
+		return false
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body = replayedBody{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
+	return err == nil && responseError(resp, body, "").Code == wrongServerCode
+}
+
+// replayedBody is a response body whose first bytes were already read once.
+// Close still closes the original, which holds the connection.
+type replayedBody struct {
+	io.Reader
+	io.Closer
+}
+
+// withoutServerName copies a sent request without the server name and with its
+// body back at the start, because the first send used the body up. ok is false
+// when the body cannot be read again: a request cut short must never be sent.
+func withoutServerName(req *http.Request) (again *http.Request, ok bool) {
+	again = req.Clone(req.Context())
+	again.Header.Del(serverHeader)
+	if req.Body == nil || req.Body == http.NoBody {
+		return again, true
+	}
+	if req.GetBody == nil {
+		return nil, false
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, false
+	}
+	again.Body = body
+	return again, true
 }
 
 // validServerName reports whether s is a server name the client will cache and
