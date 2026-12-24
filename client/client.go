@@ -269,12 +269,11 @@ func (c *Client) requestWithStatus(method, fullURL string, body []byte, contentT
 	}
 	c.setCommonHeaders(req)
 
-	resp, err := c.apiClient().Do(req)
+	resp, err := c.sendAPI(req, c.apiClient().Do)
 	if err != nil {
 		return nil, 0, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	c.noteServerName(resp)
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -313,11 +312,12 @@ func (c *Client) rawRequest(method, fullURL string, allowRefresh bool) (*http.Re
 	}
 	c.setCommonHeaders(req)
 
-	resp, err := c.sendStreaming(c.streamClient(), req)
+	resp, err := c.sendAPI(req, func(r *http.Request) (*http.Response, error) {
+		return c.sendStreaming(c.streamClient(), r)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
-	c.noteServerName(resp)
 	if succeeded(resp) {
 		c.LastRequestID = resp.Header.Get("X-Request-Id")
 		return resp, nil

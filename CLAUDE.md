@@ -108,7 +108,8 @@ cmd/                    cobra command tree — ONE FILE PER DOMAIN
   assets/skill/         embedded skill content (SKILL.md + formatting.md + reference.md)
 client/                 HTTP client + API methods — ONE FILE PER DOMAIN
   client.go             Client, HTTP verbs, transparent-refresh, request plumbing
-  servername.go         X-Harbor-Server: cache the name per base URL, send it back
+  servername.go         X-Harbor-Server: cache the name per base URL, send it back;
+                        sendAPI, which retries a 421 wrong_server once without it
   errors.go             APIError (typed error envelope)
   envelope.go           response-envelope decoders (collection/paging/data/token)
   auth.go  notebooks.go  notes.go  …                (mirror cmd/ domains)
