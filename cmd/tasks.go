@@ -6,6 +6,8 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -24,9 +26,9 @@ var tasksCmd = &cobra.Command{
 	Aliases: []string{"task"},
 	Short:   "Manage tasks (list, get, create, update, done, undone, delete)",
 	GroupID: groupContent,
-	Long: `Work with Harbor tasks. A task is a standalone to-do — a title plus an
-optional due date, reminder, recurrence rule, priority and flag — that syncs to
-every device like a note does.
+	Long: `Work with Harbor tasks. A task is a standalone to-do — a title plus
+optional details, due date, reminder, recurrence rule, priority and flag — that
+syncs to every device like a note does.
 
 Times accept epoch milliseconds, an RFC3339 timestamp, a plain date
 (YYYY-MM-DD), or a relative offset like "in 2h". A plain date means that day in
@@ -165,8 +167,13 @@ same as on the web. A --due carrying a time (RFC3339, epoch-ms, or "in 2h") is
 stored timed. Pass --due-has-time explicitly to override that; a plain date
 made timed is due at 23:59 that day.
 
+--details is plain text shown under the title, up to 10,000 characters, with its
+line breaks kept. Pass --details - to read it from standard input.
+
 Tasks cannot be attached to a note here; a note's body owns its tasks.`,
 	Example: `  harbor tasks create --title "Pay the invoice" --due 2026-08-01
+  harbor tasks create --title "Renew passport" --details "https://travel.state.gov"
+  pbpaste | harbor tasks create --title "Read later" --details -
   harbor tasks create --title "Standup" --due "in 2h" --recurrence weekly
   harbor tasks create --title "File taxes" --due 2026-04-15 --priority high --flag`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -179,6 +186,9 @@ Tasks cannot be attached to a note here; a note's body owns its tasks.`,
 			return errors.New("--title is required")
 		}
 		body := map[string]any{"title": title}
+		if err := addTaskDetailsToBody(cmd, body); err != nil {
+			return err
+		}
 		if err := addTaskDueToBody(cmd, body); err != nil {
 			return err
 		}
@@ -207,15 +217,20 @@ var tasksUpdateCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Long: `Update a task. Only the fields you pass are modified.
 
-Use --clear-due, --clear-reminder, or --clear-recurrence to remove a value
-rather than change it. --due-has-time toggles a due date between date-only and
-date+time without moving it.
+Use --clear-details, --clear-due, --clear-reminder, or --clear-recurrence to
+remove a value rather than change it. --due-has-time toggles a due date between
+date-only and date+time without moving it.
+
+--details replaces the whole text under the title (plain text, up to 10,000
+characters, line breaks kept). Pass --details - to read it from standard input.
 
 Completion is not set here — use 'harbor tasks done' / 'harbor tasks undone' so
 recurring tasks advance correctly. A task cannot be moved between notes.`,
 	Example: `  harbor tasks update 3f1a... --title "Pay the invoice (final notice)"
   harbor tasks update 3f1a... --due 2026-08-05 --priority high
   harbor tasks update 3f1a... --due-has-time=false
+  pbpaste | harbor tasks update 3f1a... --details -
+  harbor tasks update 3f1a... --clear-details
   harbor tasks update 3f1a... --clear-due --clear-recurrence`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, _, err := loadClientFromConfig()
@@ -228,6 +243,12 @@ recurring tasks advance correctly. A task cannot be moved between notes.`,
 
 		body := map[string]any{}
 		addStringIfChanged(cmd, body, "title", "title")
+		if err := addTaskDetailsToBody(cmd, body); err != nil {
+			return err
+		}
+		if boolFlag(cmd, "clear-details") {
+			body["details"] = ""
+		}
 		if err := addTaskDueToBody(cmd, body); err != nil {
 			return err
 		}
@@ -359,6 +380,33 @@ var tasksDeleteCmd = &cobra.Command{
 // Flag → body helpers
 // ===========================================================================
 
+// addTaskDetailsToBody copies --details into body, reading standard input when
+// the value is "-". The server trims the end of the text and enforces the length
+// limit. Windows programs end piped lines with \r\n, which is sent as \n so the
+// extra character is not stored or counted against the limit.
+//
+// Blank standard input is refused, because the server would store it as "no
+// details" and an empty clipboard or a failed command in the pipe would then
+// wipe the text already on the task.
+func addTaskDetailsToBody(cmd *cobra.Command, body map[string]any) error {
+	if !cmd.Flags().Changed("details") {
+		return nil
+	}
+	details := stringFlag(cmd, "details")
+	if details == "-" {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return fmt.Errorf("failed to read --details from standard input: %w", err)
+		}
+		details = strings.ReplaceAll(string(b), "\r\n", "\n")
+		if strings.TrimSpace(details) == "" {
+			return errors.New("--details - got no text from standard input (to remove a task's details, use 'harbor tasks update <id> --clear-details')")
+		}
+	}
+	body["details"] = details
+	return nil
+}
+
 // parseTaskDue converts a --due value to epoch milliseconds and reports
 // whether the input carried a TIME. A bare YYYY-MM-DD is date-only (false), so
 // the CLI can send due_has_time=false and the task renders as a day rather than
@@ -488,10 +536,11 @@ func validateTaskNoteFilters(cmd *cobra.Command) error {
 }
 
 // validateTaskClearFlags rejects setting and clearing the same field in one
-// update. The server resolves that contradiction by letting the set win, which
-// makes a --clear-due that did nothing look like it worked.
+// update. Only one of the two can take effect, and the other would look like it
+// worked.
 func validateTaskClearFlags(cmd *cobra.Command) error {
 	for _, pair := range [][2]string{
+		{"details", "clear-details"},
 		{"due", "clear-due"},
 		{"reminder", "clear-reminder"},
 		{"recurrence", "clear-recurrence"},
@@ -506,6 +555,7 @@ func validateTaskClearFlags(cmd *cobra.Command) error {
 // addTaskFieldFlags registers the task field flags shared by create and update,
 // so the two commands can never drift apart.
 func addTaskFieldFlags(cmd *cobra.Command) {
+	cmd.Flags().String("details", "", "Plain text under the title, up to 10,000 characters (- reads standard input)")
 	cmd.Flags().String("due", "", "When the task is due (epoch-ms, RFC3339, YYYY-MM-DD, or \"in 2h\")")
 	cmd.Flags().Bool("due-has-time", true, "Whether the due date carries a time; inferred from --due, pass =false for date-only")
 	cmd.Flags().String("reminder", "", "When to be reminded (epoch-ms, RFC3339, YYYY-MM-DD, or \"in 2h\")")
@@ -585,6 +635,7 @@ func displayTask(data []byte) {
 	printKV([][2]string{
 		{"ID", bold(str(t, "id"))},
 		{"Title", str(t, "title")},
+		{"Details", taskDetails(str(t, "details"))},
 		{"Status", taskStatus(t)},
 		{"Due", taskDueDetail(t)},
 		{"Reminder", taskMoment(num(t, "reminder_at"))},
@@ -644,6 +695,29 @@ func taskStatus(t map[string]any) string {
 		return colorizeStatus("done") + " " + epochMS(d) + dim(" ("+relTime(d)+")")
 	}
 	return colorizeStatus("active")
+}
+
+// taskDetailsWidth is the column taskDetails wraps at: with the label column and
+// borders, the detail view then fits an 80-column terminal, unless one word (a
+// long web address) is wider than that on its own.
+const taskDetailsWidth = 60
+
+// taskDetails renders the text under a task's title for the detail view, with
+// its own line breaks kept and long lines wrapped. Carriage returns become line
+// breaks and other control characters are dropped, because either one would
+// break the table around the text.
+func taskDetails(details string) string {
+	details = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(details)
+	details = strings.Map(func(r rune) rune {
+		if r != '\n' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, details)
+	if strings.TrimSpace(details) == "" {
+		return dim("(none)")
+	}
+	return wrapWords(details, taskDetailsWidth)
 }
 
 // taskDue renders a due date for the list table, honoring due_has_time: a
@@ -821,6 +895,7 @@ func init() {
 
 	tasksUpdateCmd.Flags().String("title", "", "New title")
 	addTaskFieldFlags(tasksUpdateCmd)
+	tasksUpdateCmd.Flags().Bool("clear-details", false, "Remove the details")
 	tasksUpdateCmd.Flags().Bool("clear-due", false, "Remove the due date")
 	tasksUpdateCmd.Flags().Bool("clear-reminder", false, "Remove the reminder")
 	tasksUpdateCmd.Flags().Bool("clear-recurrence", false, "Remove the recurrence rule")

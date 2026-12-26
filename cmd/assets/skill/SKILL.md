@@ -312,6 +312,9 @@ harbor tasks create --title "Pay the invoice" --due 2026-08-01 --priority high -
 harbor tasks list --status today --json           # due today, still open
 harbor tasks list --due-before "in 24h" --json    # upcoming/overdue
 harbor tasks list --note "$NOTE_ID" --json        # a note's tasks (read-only)
+harbor tasks create --title "Renew passport" --details "https://travel.state.gov" --json
+printf 'Line one\nLine two' | harbor tasks update "$TASK_ID" --details - --json  # replaces all details
+harbor tasks update "$TASK_ID" --clear-details --json
 harbor tasks update "$TASK_ID" --clear-due --json
 harbor tasks done "$TASK_ID" --json               # recurring → advances instead
 harbor tasks undone "$TASK_ID" --json

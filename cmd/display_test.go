@@ -205,6 +205,29 @@ func TestTruncate(t *testing.T) {
 	}
 }
 
+// TestWrapWords checks long lines wrap at spaces, while line breaks, indentation
+// and words longer than the width are left alone.
+func TestWrapWords(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		"one two":                "one two",
+		"one two three four":     "one two\nthree four",
+		"one two   three four":   "one two\nthree four",
+		"0123456789   foo":       "0123456789\nfoo",
+		"0123456789 \nfoo":       "0123456789\nfoo",
+		"  https://x.co/a/b ok":  "  https://x.co/a/b\nok",
+		"one two   three":        "one two\nthree",
+		"one\n\n  two":           "one\n\n  two",
+		"see https://x.co/a/b/c": "see\nhttps://x.co/a/b/c",
+		"https://x.co/a/b/c ok":  "https://x.co/a/b/c\nok",
+		"日本 日本 日本":               "日本 日本\n日本",
+	} {
+		if got := wrapWords(in, 10); got != want {
+			t.Errorf("wrapWords(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestBoolMark(t *testing.T) {
 	// Non-TTY in tests → color disabled → plain glyphs.
 	noColorFlag = true
