@@ -291,8 +291,15 @@ Times: epoch-ms, RFC3339, `YYYY-MM-DD` (start of that day, local time; for
 
 ## Tasks  (alias: `task`)
 
-A task is a standalone to-do that syncs like a note — a title plus an optional
-due date, reminder, recurrence rule, priority (`none|low|medium|high`) and flag.
+A task is a standalone to-do that syncs like a note — a title plus optional
+details, due date, reminder, recurrence rule, priority (`none|low|medium|high`)
+and flag.
+
+Details: plain text shown under the title (no Markdown or HTML), line breaks
+kept, up to 10,000 characters. `--details` replaces the whole text, so to add to
+it, read `.task.details` from `tasks get --json` first. `--details -` reads
+standard input, and refuses blank input; use `--clear-details` to remove the
+text. `--json` carries it as `details`; the list table does not show it.
 
 Times: epoch-ms, RFC3339, `YYYY-MM-DD`, or relative (`in 2h`). A bare
 `YYYY-MM-DD` due is stored **date-only** (no time shown) and means that day in
@@ -309,8 +316,8 @@ years`, or an RRULE (`FREQ=WEEKLY;BYDAY=FR`).
 |---|---|---|
 | `harbor tasks list` | List tasks | `--status active\|today\|done\|all`, `--due-before`, `--note <note-id>`, paging |
 | `harbor tasks get <id>` | One task | |
-| `harbor tasks create` | New task | `--title` (required), `--due`, `--due-has-time`, `--reminder`, `--recurrence`, `--priority`, `--flag`, `--position` |
-| `harbor tasks update <id>` | Change a task | same fields, plus `--clear-due`, `--clear-reminder`, `--clear-recurrence` |
+| `harbor tasks create` | New task | `--title` (required), `--details`, `--due`, `--due-has-time`, `--reminder`, `--recurrence`, `--priority`, `--flag`, `--position` |
+| `harbor tasks update <id>` | Change a task | same fields, plus `--clear-details`, `--clear-due`, `--clear-reminder`, `--clear-recurrence` |
 | `harbor tasks done <id>` | Complete it | `--time` (completion moment) |
 | `harbor tasks undone <id>` | Reopen it | |
 | `harbor tasks delete <id>` | Delete it | |

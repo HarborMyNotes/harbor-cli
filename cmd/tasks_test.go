@@ -5,12 +5,16 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/HarborMyNotes/harbor-cli/client"
 	"github.com/spf13/cobra"
 )
 
@@ -20,6 +24,7 @@ import (
 func newTaskFieldCmd(set map[string]string) *cobra.Command {
 	cmd := &cobra.Command{Use: "x"}
 	addTaskFieldFlags(cmd)
+	cmd.Flags().Bool("clear-details", false, "")
 	cmd.Flags().Bool("clear-due", false, "")
 	cmd.Flags().Bool("clear-reminder", false, "")
 	cmd.Flags().Bool("clear-recurrence", false, "")
@@ -248,6 +253,8 @@ func TestAddTaskReminderToBodyInvalid(t *testing.T) {
 // one update is rejected, while either alone is fine.
 func TestValidateTaskClearFlags(t *testing.T) {
 	conflicts := []map[string]string{
+		{"details": "Bring photos", "clear-details": "true"},
+		{"details": "", "clear-details": "true"},
 		{"due": "2026-08-01", "clear-due": "true"},
 		{"reminder": "in 2h", "clear-reminder": "true"},
 		{"recurrence": "weekly", "clear-recurrence": "true"},
@@ -1111,5 +1118,202 @@ func TestTasksJSONPassesNoteThrough(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Task["note"], want) {
 		t.Errorf("get note = %v, want %v", got.Task["note"], want)
+	}
+}
+
+// withStdin makes content the process's standard input for one test.
+func withStdin(t *testing.T, content string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() {
+		os.Stdin = old
+		_ = f.Close()
+	})
+}
+
+// taskWrites is create and update as the details tests run them: the arguments
+// before the details flag, and the route the request goes to.
+var taskWrites = map[string]struct {
+	args  []string
+	route string
+}{
+	"create": {[]string{"tasks", "create", "--title", "X"}, "POST /api/v1/tasks"},
+	"update": {[]string{"tasks", "update", canonicalTaskID}, "PATCH /api/v1/tasks/" + canonicalTaskID},
+}
+
+// TestTasksDetailsReachesTheWire checks --details and --details - on both
+// commands: the text must arrive exactly as given, line breaks included.
+func TestTasksDetailsReachesTheWire(t *testing.T) {
+	const text = "  https://travel.state.gov\n\nBring two photos.\n"
+	for name, w := range taskWrites {
+		for _, stdin := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stdin=%v", name, stdin), func(t *testing.T) {
+				value := text
+				if stdin {
+					value = "-"
+					withStdin(t, text)
+				}
+				m := newAPIMock(t, map[string]mockReply{w.route: {Status: 200, Body: taskReply}})
+				if _, err := runCLI(t, m, append(append([]string{}, w.args...), "--details", value)...); err != nil {
+					t.Fatal(err)
+				}
+				if got := m.bodyOf(t, w.route)["details"]; got != text {
+					t.Errorf("details = %q, want %q", got, text)
+				}
+			})
+		}
+	}
+}
+
+// TestTasksDetailsAbsentWhenNotPassed checks that a write without --details
+// leaves the key out, because sending "" would clear the text on the task.
+func TestTasksDetailsAbsentWhenNotPassed(t *testing.T) {
+	for name, w := range taskWrites {
+		m := newAPIMock(t, map[string]mockReply{w.route: {Status: 200, Body: taskReply}})
+		if _, err := runCLI(t, m, append(append([]string{}, w.args...), "--priority", "high")...); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if v, ok := m.bodyOf(t, w.route)["details"]; ok {
+			t.Errorf("%s: details must be absent, got %q", name, v)
+		}
+	}
+}
+
+// TestTasksClearDetails checks --clear-details sends an empty string and
+// nothing else, and that --clear-details=false alone is not an update.
+func TestTasksClearDetails(t *testing.T) {
+	route := taskWrites["update"].route
+	m := newAPIMock(t, map[string]mockReply{route: {Status: 200, Body: taskReply}})
+	if _, err := runCLI(t, m, "tasks", "update", canonicalTaskID, "--clear-details"); err != nil {
+		t.Fatal(err)
+	}
+	if body := m.bodyOf(t, route); !reflect.DeepEqual(body, map[string]any{"details": ""}) {
+		t.Errorf("body = %v, want only an empty details", body)
+	}
+
+	m = newAPIMock(t, map[string]mockReply{})
+	if _, err := runCLI(t, m, "tasks", "update", canonicalTaskID, "--clear-details=false"); err == nil {
+		t.Error("--clear-details=false alone must be refused as an empty update")
+	}
+}
+
+// TestTasksUpdateRejectsDetailsWithClearDetails checks the pair is refused
+// before any request is made.
+func TestTasksUpdateRejectsDetailsWithClearDetails(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{})
+	_, err := runCLI(t, m, "tasks", "update", canonicalTaskID, "--details", "x", "--clear-details")
+	if err == nil || !strings.Contains(err.Error(), "--clear-details") {
+		t.Errorf("err = %v, want one naming --clear-details", err)
+	}
+	if len(m.calls()) != 0 {
+		t.Errorf("nothing should be requested, got %v", m.calls())
+	}
+}
+
+// TestTasksDetailsBlankStdinIsRefused checks that blank standard input never
+// reaches the server, where it would wipe the text already on the task.
+func TestTasksDetailsBlankStdinIsRefused(t *testing.T) {
+	for name, w := range taskWrites {
+		for _, in := range []string{"", " \n\n"} {
+			t.Run(fmt.Sprintf("%s/%q", name, in), func(t *testing.T) {
+				withStdin(t, in)
+				m := newAPIMock(t, map[string]mockReply{})
+				_, err := runCLI(t, m, append(append([]string{}, w.args...), "--details", "-")...)
+				if err == nil || !strings.Contains(err.Error(), "standard input") {
+					t.Errorf("err = %v, want one about standard input", err)
+				}
+				if len(m.calls()) != 0 {
+					t.Errorf("nothing should be requested, got %v", m.calls())
+				}
+			})
+		}
+	}
+}
+
+// TestTasksDetailsTooLongShowsTheServerError checks the server's 422 comes
+// through whole, so the user reads which field is wrong and what the limit is.
+func TestTasksDetailsTooLongShowsTheServerError(t *testing.T) {
+	const reply = `{"error":{"code":"validation_failed","message":"The request was invalid.","details":{"details":"must be 10,000 characters or fewer"}}}`
+	for name, w := range taskWrites {
+		m := newAPIMock(t, map[string]mockReply{w.route: {Status: 422, Body: reply}})
+		_, err := runCLI(t, m, append(append([]string{}, w.args...), "--details", strings.Repeat("é", 10001))...)
+		var apiErr *client.APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("%s: err = %v, want the server's error", name, err)
+		}
+		out := captureStderr(t, func() { renderError(err) })
+		if !strings.Contains(out, "details: must be 10,000 characters or fewer") {
+			t.Errorf("%s: the error should name the field and the limit:\n%s", name, out)
+		}
+	}
+}
+
+// TestTasksGetShowsDetails checks the detail view prints each line of the
+// details in the value column, and that --json carries the text untouched.
+func TestTasksGetShowsDetails(t *testing.T) {
+	const text = "https://travel.state.gov\n\n  Bring two photos."
+	reply, err := json.Marshal(map[string]any{"task": map[string]any{"id": canonicalTaskID, "title": "X", "details": text}, "usn": 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newAPIMock(t, map[string]mockReply{"GET /api/v1/tasks/" + canonicalTaskID: {Status: 200, Body: string(reply)}})
+
+	out, err := runCLI(t, m, "tasks", "get", canonicalTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, line := range strings.Split(out, "\n") {
+		if cells := strings.Split(line, "│"); len(cells) == 4 {
+			rows = append(rows, strings.TrimSpace(cells[1])+"|"+strings.TrimRight(cells[2], " "))
+		}
+	}
+	want := "Title| X\nDetails| https://travel.state.gov\n|\n|   Bring two photos.\nStatus| active"
+	if got := strings.Join(rows, "\n"); !strings.Contains(got, want) {
+		t.Errorf("rows =\n%s\nwant them to contain\n%s", got, want)
+	}
+
+	out, err = runCLI(t, m, "tasks", "get", canonicalTaskID, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := str(nested(parseJSON([]byte(out)), "task"), "details"); got != text {
+		t.Errorf("--json details = %q, want %q", got, text)
+	}
+}
+
+// TestTaskDetails checks the text cleanup before it goes in the table: blank
+// text reads as none, and nothing is left that could break the table.
+func TestTaskDetails(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                        "(none)",
+		" \n":                     "(none)",
+		"a\r\nb\rc":               "a\nb\nc",
+		"a\tb":                    "a    b",
+		"a\x1b[2Jb\u009bc":        "a[2Jbc",
+		strings.Repeat("ab ", 30): strings.TrimSpace(strings.Repeat("ab ", 20)) + "\n" + strings.Repeat("ab ", 10),
+	} {
+		if got := taskDetails(in); got != want {
+			t.Errorf("taskDetails(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestTasksListHasNoDetails checks the list table never shows the details.
+func TestTasksListHasNoDetails(t *testing.T) {
+	out := captureStdout(t, func() {
+		displayTasks([]byte(`{"data":[{"id":"t1","title":"X","details":"Bring photos"}],"paging":{}}`))
+	})
+	if strings.Contains(out, "Bring photos") || strings.Contains(strings.ToLower(out), "details") {
+		t.Errorf("the list table must not show details:\n%s", out)
 	}
 }

@@ -35,7 +35,8 @@ func (c *Client) CreateTask(body map[string]any) ([]byte, error) {
 
 // UpdateTask applies a partial update to a task, returning {task, usn}. Only
 // the fields present in body are changed; the clear_due_at /
-// clear_reminder_at / clear_recurrence booleans null a nullable column.
+// clear_reminder_at / clear_recurrence booleans null a nullable column, and
+// details is cleared by sending "".
 func (c *Client) UpdateTask(id string, body map[string]any) ([]byte, error) {
 	return c.doPatch("/tasks/"+id, body)
 }
