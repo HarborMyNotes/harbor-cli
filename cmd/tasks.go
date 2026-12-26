@@ -381,8 +381,9 @@ var tasksDeleteCmd = &cobra.Command{
 // ===========================================================================
 
 // addTaskDetailsToBody copies --details into body, reading standard input when
-// the value is "-". The text goes out as typed: the server trims its end and
-// enforces the length limit.
+// the value is "-". The server trims the end of the text and enforces the length
+// limit. Windows programs end piped lines with \r\n, which is sent as \n so the
+// extra character is not stored or counted against the limit.
 //
 // Blank standard input is refused, because the server would store it as "no
 // details" and an empty clipboard or a failed command in the pipe would then
@@ -397,7 +398,7 @@ func addTaskDetailsToBody(cmd *cobra.Command, body map[string]any) error {
 		if err != nil {
 			return fmt.Errorf("failed to read --details from standard input: %w", err)
 		}
-		details = string(b)
+		details = strings.ReplaceAll(string(b), "\r\n", "\n")
 		if strings.TrimSpace(details) == "" {
 			return errors.New("--details - got no text from standard input (to remove a task's details, use 'harbor tasks update <id> --clear-details')")
 		}
@@ -697,7 +698,8 @@ func taskStatus(t map[string]any) string {
 }
 
 // taskDetailsWidth is the column taskDetails wraps at: with the label column and
-// borders, the detail view then fits an 80-column terminal.
+// borders, the detail view then fits an 80-column terminal, unless one word (a
+// long web address) is wider than that on its own.
 const taskDetailsWidth = 60
 
 // taskDetails renders the text under a task's title for the detail view, with

@@ -372,12 +372,13 @@ func truncate(s string, n int) string {
 }
 
 // wrapWords wraps each line of s at spaces so it is at most width columns wide,
-// keeping the line breaks and indentation s already has. A single word longer
-// than width stays whole on its own line, so a web address is never cut in two.
+// keeping the line breaks and indentation s already has. Spaces at the end of a
+// line are dropped. A single word longer than width stays whole on its own line,
+// so a web address is never cut in two.
 func wrapWords(s string, width int) string {
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
-		words := strings.Split(line, " ")
+		words := strings.Split(strings.TrimRight(line, " "), " ")
 		cur := words[0]
 		wrapped := false
 		for _, word := range words[1:] {

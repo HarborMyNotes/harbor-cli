@@ -1174,6 +1174,19 @@ func TestTasksDetailsReachesTheWire(t *testing.T) {
 	}
 }
 
+// TestTasksDetailsStdinWindowsLineEndings checks piped \r\n goes out as \n.
+func TestTasksDetailsStdinWindowsLineEndings(t *testing.T) {
+	w := taskWrites["update"]
+	withStdin(t, "one\r\ntwo")
+	m := newAPIMock(t, map[string]mockReply{w.route: {Status: 200, Body: taskReply}})
+	if _, err := runCLI(t, m, append(append([]string{}, w.args...), "--details", "-")...); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.bodyOf(t, w.route)["details"]; got != "one\ntwo" {
+		t.Errorf("details = %q, want %q", got, "one\ntwo")
+	}
+}
+
 // TestTasksDetailsAbsentWhenNotPassed checks that a write without --details
 // leaves the key out, because sending "" would clear the text on the task.
 func TestTasksDetailsAbsentWhenNotPassed(t *testing.T) {
@@ -1260,7 +1273,7 @@ func TestTasksDetailsTooLongShowsTheServerError(t *testing.T) {
 // TestTasksGetShowsDetails checks the detail view prints each line of the
 // details in the value column, and that --json carries the text untouched.
 func TestTasksGetShowsDetails(t *testing.T) {
-	const text = "https://travel.state.gov\n\n  Bring two photos."
+	text := "https://travel.state.gov\n\n  Bring two photos.\r\n" + strings.Repeat("ab ", 20) + "end"
 	reply, err := json.Marshal(map[string]any{"task": map[string]any{"id": canonicalTaskID, "title": "X", "details": text}, "usn": 7})
 	if err != nil {
 		t.Fatal(err)
@@ -1277,7 +1290,7 @@ func TestTasksGetShowsDetails(t *testing.T) {
 			rows = append(rows, strings.TrimSpace(cells[1])+"|"+strings.TrimRight(cells[2], " "))
 		}
 	}
-	want := "Title| X\nDetails| https://travel.state.gov\n|\n|   Bring two photos.\nStatus| active"
+	want := "Title| X\nDetails| https://travel.state.gov\n|\n|   Bring two photos.\n| " + strings.TrimSpace(strings.Repeat("ab ", 20)) + "\n| end\nStatus| active"
 	if got := strings.Join(rows, "\n"); !strings.Contains(got, want) {
 		t.Errorf("rows =\n%s\nwant them to contain\n%s", got, want)
 	}
@@ -1300,7 +1313,7 @@ func TestTaskDetails(t *testing.T) {
 		"a\r\nb\rc":               "a\nb\nc",
 		"a\tb":                    "a    b",
 		"a\x1b[2Jb\u009bc":        "a[2Jbc",
-		strings.Repeat("ab ", 30): strings.TrimSpace(strings.Repeat("ab ", 20)) + "\n" + strings.Repeat("ab ", 10),
+		strings.Repeat("ab ", 30): strings.TrimSpace(strings.Repeat("ab ", 20)) + "\n" + strings.TrimSpace(strings.Repeat("ab ", 10)),
 	} {
 		if got := taskDetails(in); got != want {
 			t.Errorf("taskDetails(%q) = %q, want %q", in, got, want)
