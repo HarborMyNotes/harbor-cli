@@ -161,7 +161,7 @@ shows it as a Sort row (`Date created (newest)`, `Title (A–Z)`, … or `Defaul
 ### Stacks
 | Command | Description |
 |---|---|
-| `harbor stacks list` | List stacks with notebook counts (`--meta-eq`, `--meta-has`). |
+| `harbor stacks list` | List stacks: the stack each one sits inside, and how many notebooks it holds at any depth (`--meta-eq`, `--meta-has`). |
 | `harbor stacks update <name> --color …` | Set or clear a stack's color. |
 | `harbor stacks meta <name>` | Read or change a stack's metadata (`--set`, `--unset`, `--replace`, `--clear`). |
 

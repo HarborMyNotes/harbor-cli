@@ -375,7 +375,7 @@ func defaultStar(isDefault bool) string {
 
 func init() {
 	addPagingFlags(notebooksListCmd)
-	notebooksListCmd.Flags().String("stack", "", "Filter to one stack")
+	notebooksListCmd.Flags().String("stack", "", "Filter to one stack (leaves out notebooks in the stacks inside it)")
 	notebooksListCmd.Flags().Bool("include-deleted", false, "Include tombstoned notebooks")
 	addMetaFilterFlags(notebooksListCmd)
 
