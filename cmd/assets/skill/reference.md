@@ -152,14 +152,18 @@ The table's `PINNED` column says `yes` for a pinned note, `notes get` shows
 
 ## Stacks  (alias: `stack`)
 
-A stack is a named group of notebooks. A notebook joins one through its label:
-`harbor notebooks update <id> --stack NAME`.
+A stack is a named group of notebooks and other stacks. A notebook joins one
+through its label: `harbor notebooks update <id> --stack NAME`.
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `harbor stacks list` | List stacks with notebook counts | `--meta-eq`, `--meta-has`, `--order name\|notebook_count`, paging (default: every stack) |
+| `harbor stacks list` | List stacks with their parent and notebook count | `--meta-eq`, `--meta-has`, `--order name\|notebook_count`, paging (default: every stack) |
 | `harbor stacks update <name>` | Change a stack's color | `--color` (req) |
 | `harbor stacks meta <name>` | Read or change a stack's metadata | `--set`, `--unset`, `--replace`, `--clear` |
+
+The list is flat: with `--json`, each stack's `parent` is the name of the stack it
+sits inside (`""` at the top level). `notebook_count` counts notebooks at any
+depth, but `harbor notebooks list --stack NAME` lists only that stack's own.
 
 A stack is named exactly, case included. Renaming a stack keeps its color and
 metadata; deleting it discards them.

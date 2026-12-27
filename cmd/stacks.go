@@ -12,21 +12,28 @@ import (
 )
 
 // stacksCmd is the parent for stack commands. A stack is a named group of
-// notebooks; a notebook joins one through its stack label, which is set with
-// `harbor notebooks update <id> --stack NAME`.
+// notebooks and other stacks; a notebook joins one through its stack label,
+// which is set with `harbor notebooks update <id> --stack NAME`.
 var stacksCmd = &cobra.Command{
 	Use:     "stacks",
 	Aliases: []string{"stack"},
 	Short:   "List stacks and manage their color and metadata",
 	GroupID: groupOrg,
-	Long: `A stack is a named group of notebooks. A notebook joins a stack through its
-stack label: 'harbor notebooks update <id> --stack NAME'.`,
+	Long: `A stack is a named group of notebooks and other stacks. A notebook joins a stack
+through its stack label: 'harbor notebooks update <id> --stack NAME'.`,
 }
 
-// stacksListCmd lists every stack with its notebook count.
+// stacksListCmd lists every stack with its parent and notebook count.
 var stacksListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List stacks",
+	Long: `List every stack.
+
+PARENT is the stack this one sits inside, empty for a top-level stack.
+
+NOTEBOOKS counts the notebooks inside the stack at any depth: its own and those
+of every stack inside it. 'harbor notebooks list --stack NAME' lists only the
+stack's own, so it can show fewer.`,
 	Example: `  harbor stacks list
   harbor stacks list --order -notebook_count
   harbor stacks list --meta-eq client=acme
@@ -119,15 +126,17 @@ func mapStackError(err error) error {
 // Display
 // ===========================================================================
 
-// displayStacks renders a stack collection as a table.
+// displayStacks renders a stack collection as a table. The list is flat and in
+// the server's order, so the PARENT column is what shows the nesting.
 func displayStacks(data []byte) {
 	items := client.CollectionItems(data)
-	headers := []string{"NAME", "COLOR", "NOTEBOOKS"}
+	headers := []string{"NAME", "PARENT", "COLOR", "NOTEBOOKS"}
 	rows := make([][]string, 0, len(items))
 	for _, raw := range items {
 		s := parseJSON(raw)
 		rows = append(rows, []string{
 			str(s, "name"),
+			str(s, "parent"),
 			colorName(str(s, "color")),
 			str(s, "notebook_count"),
 		})
@@ -137,7 +146,8 @@ func displayStacks(data []byte) {
 	printPagingFooter(data)
 }
 
-// displayStack renders one stack's list object as a detail view.
+// displayStack renders one stack's list object as a detail view, with a Parent
+// row only when the stack sits inside another one.
 func displayStack(data []byte) {
 	s := parseJSON(client.UnwrapData(data))
 	if s == nil {
@@ -146,9 +156,14 @@ func displayStack(data []byte) {
 	}
 	pairs := [][2]string{
 		{"Name", bold(str(s, "name"))},
-		{"Color", colorName(str(s, "color"))},
-		{"Notebooks", str(s, "notebook_count")},
 	}
+	if parent := str(s, "parent"); parent != "" {
+		pairs = append(pairs, [2]string{"Parent", parent})
+	}
+	pairs = append(pairs,
+		[2]string{"Color", colorName(str(s, "color"))},
+		[2]string{"Notebooks", str(s, "notebook_count")},
+	)
 	if meta, ok := metadataPair(data); ok {
 		pairs = append(pairs, meta)
 	}

@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -145,5 +146,98 @@ func TestStacksUpdateUnknownStack(t *testing.T) {
 	_, err := runCLI(t, m, "stacks", "update", "Nope", "--color", "red")
 	if err == nil || !strings.Contains(err.Error(), "harbor stacks list") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// nestedStacksBody is a stack list holding Clients inside Work, as the server
+// sends it.
+const nestedStacksBody = `{"data":[` +
+	`{"name":"Clients","notebook_count":3,"parent":"Work","parent_id":"s1","color":"","metadata":{}},` +
+	`{"name":"Work","notebook_count":5,"parent":"","parent_id":"","color":"","metadata":{}}],` +
+	`"paging":{"limit":2,"offset":0,"total":2,"has_more":false}}`
+
+// tableCells returns the trimmed cells of the table line whose first cell is
+// first, so a value can be checked against the column it sits in.
+func tableCells(t *testing.T, out, first string) []string {
+	t.Helper()
+	for _, line := range strings.Split(out, "\n") {
+		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "│|"), "│")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		if cells[0] == first {
+			return cells
+		}
+	}
+	t.Fatalf("no table line starts with %q:\n%s", first, out)
+	return nil
+}
+
+// TestStacksListShowsParent covers the PARENT column: the parent's name for a
+// nested stack, empty for a top-level one.
+func TestStacksListShowsParent(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/stacks": {Status: 200, Body: nestedStacksBody},
+	})
+	out, err := runCLI(t, m, "stacks", "list")
+	if err != nil {
+		t.Fatalf("stacks list: %v", err)
+	}
+	for first, want := range map[string]string{
+		"NAME":    "NAME,PARENT,COLOR,NOTEBOOKS",
+		"Clients": "Clients,Work,,3",
+		"Work":    "Work,,,5",
+	} {
+		if got := strings.Join(tableCells(t, out, first), ","); got != want {
+			t.Errorf("line %q = %q, want %q", first, got, want)
+		}
+	}
+}
+
+// TestStacksListJSONCarriesParent pins that --json passes parent through, with
+// the empty string for a top-level stack rather than a missing key.
+func TestStacksListJSONCarriesParent(t *testing.T) {
+	m := newAPIMock(t, map[string]mockReply{
+		"GET /api/v1/stacks": {Status: 200, Body: nestedStacksBody},
+	})
+	out, err := runCLI(t, m, "stacks", "list", "--json")
+	if err != nil {
+		t.Fatalf("stacks list --json: %v", err)
+	}
+	var got struct {
+		Data []struct {
+			Name   string  `json:"name"`
+			Parent *string `json:"parent"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out)
+	}
+	parents := map[string]string{}
+	for _, s := range got.Data {
+		if s.Parent == nil {
+			t.Fatalf("%s has no parent key:\n%s", s.Name, out)
+		}
+		parents[s.Name] = *s.Parent
+	}
+	if len(parents) != 2 || parents["Clients"] != "Work" || parents["Work"] != "" {
+		t.Errorf("parents = %v", parents)
+	}
+}
+
+// TestDisplayStackShowsParent covers the detail view: a Parent row for a nested
+// stack, and none for a top-level one.
+func TestDisplayStackShowsParent(t *testing.T) {
+	out := captureStdout(t, func() {
+		displayStack([]byte(`{"name":"Clients","notebook_count":3,"parent":"Work","color":"","metadata":{}}`))
+	})
+	if cells := tableCells(t, out, "Parent"); len(cells) != 2 || cells[1] != "Work" {
+		t.Errorf("Parent row = %v", cells)
+	}
+	out = captureStdout(t, func() {
+		displayStack([]byte(`{"name":"Work","notebook_count":5,"parent":"","color":"","metadata":{}}`))
+	})
+	if strings.Contains(out, "Parent") {
+		t.Errorf("Parent row shown for a top-level stack:\n%s", out)
 	}
 }
