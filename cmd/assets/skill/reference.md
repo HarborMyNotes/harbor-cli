@@ -581,7 +581,10 @@ default `small`) — these four change only how notes look in the account's own
 apps, never the notes, shared pages or exports (printing from an app follows the
 line and paragraph spacing, not the other two),
 `--editor-autosave`, `--editor-spellcheck`, `--editor-show-word-count`,
-`--editor-show-list-guides`, `--editor-hide-checked` (hide ticked checklist
+`--editor-show-list-guides`, `--editor-show-line-breaks` (the "Show line breaks"
+setting, off by default: the note editor in the apps marks where a line ends
+without starting a new paragraph; only on screen, never in print, PDFs or the
+note itself), `--editor-hide-checked` (hide ticked checklist
 items in the note editor; they stay in the note, and `notes get` and exports
 still return them), `--editor-inline-tags` (the "Tag with #" setting, on by
 default: typing `#` in a note in the apps opens the tag list and a closing `#`
