@@ -99,6 +99,11 @@ the line and paragraph spacing, not the other two:
   --editor-bottom-space       room under a note's last line: none, small (the
                               default), medium or large
 
+--editor-show-line-breaks turns the "Show line breaks" setting on or off (off by
+default). When it is on, the note editor in the apps marks where a line ends without
+starting a new paragraph. The marks are only on screen, never in print, PDFs or the
+note itself.
+
 --editor-inline-tags turns the "Tag with #" setting on (the default) or off. When it
 is off, typing # in a note in the apps no longer opens the tag list, and a closing #
 no longer makes a tag. Tags already in your notes stay.
@@ -130,6 +135,7 @@ The security-email preference cannot be disabled, so there is no flag for it.`,
   harbor settings set --editor-line-length medium --editor-line-spacing relaxed
   harbor settings set --editor-paragraph-spacing small --editor-bottom-space large
   harbor settings set --editor-show-list-guides=false
+  harbor settings set --editor-show-line-breaks
   harbor settings set --editor-hide-checked
   harbor settings set --editor-inline-tags=false
   harbor settings set --editor-slash-anywhere=true
@@ -277,6 +283,7 @@ func settingsBuildSetBody(cmd *cobra.Command) (map[string]any, error) {
 	addIntIfChanged(cmd, editor, "editor-autosave", "autosave_seconds")
 	addBoolIfChanged(cmd, editor, "editor-show-word-count", "show_word_count")
 	addBoolIfChanged(cmd, editor, "editor-show-list-guides", "show_list_guides")
+	addBoolIfChanged(cmd, editor, "editor-show-line-breaks", "show_line_breaks")
 	addBoolIfChanged(cmd, editor, "editor-hide-checked", "hide_checked")
 	addBoolIfChanged(cmd, editor, "editor-inline-tags", "inline_tags")
 	addBoolIfChanged(cmd, editor, "editor-slash-anywhere", "slash_anywhere")
@@ -479,6 +486,7 @@ func displaySettings(data []byte) {
 			[2]string{"  Autosave (seconds)", str(e, "autosave_seconds")},
 			[2]string{"  Show word count", boolMark(boolean(e, "show_word_count"))},
 			[2]string{"  Show list guide lines", boolMark(boolean(e, "show_list_guides"))},
+			[2]string{"  Show line breaks", boolMark(boolean(e, "show_line_breaks"))},
 			[2]string{"  Hide checked items", boolMark(boolean(e, "hide_checked"))},
 			[2]string{"  Checked box color", settingsCheckedColorLabel(e)},
 			[2]string{"  Tag with #", boolMark(settingsInlineTags(e))},
@@ -567,6 +575,7 @@ func init() {
 	settingsSetCmd.Flags().Int("editor-autosave", 0, "Editor autosave interval in seconds (1–60)")
 	settingsSetCmd.Flags().Bool("editor-show-word-count", false, "Show the editor word count")
 	settingsSetCmd.Flags().Bool("editor-show-list-guides", false, "Show list guide lines beside nested list items")
+	settingsSetCmd.Flags().Bool("editor-show-line-breaks", false, "Mark each line break in the note editor (on screen only)")
 	settingsSetCmd.Flags().Bool("editor-hide-checked", false, "Hide ticked checklist items in the note editor")
 	settingsSetCmd.Flags().Bool("editor-inline-tags", false, "Open the tag list when you type # in a note (Tag with #); =false turns it off")
 	settingsSetCmd.Flags().Bool("editor-slash-anywhere", false, "Open the insert menu when you type / after a space anywhere in a line (Slash menu anywhere); off by default, =true turns it on")
