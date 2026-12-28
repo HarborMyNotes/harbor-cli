@@ -268,6 +268,14 @@ func TestDisplaySettingsListGuides(t *testing.T) {
 // TestSettingsSetLineBreaksWireBody runs the real 'settings set' against a mock
 // API and pins the exact PUT body: the one key, as a JSON boolean, and nothing else.
 func TestSettingsSetLineBreaksWireBody(t *testing.T) {
+	flag := settingsSetCmd.Flags().Lookup("editor-show-line-breaks")
+	if flag == nil {
+		t.Fatal("settings set has no --editor-show-line-breaks flag")
+	}
+	if flag.DefValue != "false" {
+		t.Errorf("flag default = %q, want false: --help would show the setting as on by default", flag.DefValue)
+	}
+
 	cases := []struct {
 		name string
 		args []string
